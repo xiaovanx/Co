@@ -5,9 +5,16 @@ const SUPABASE_URL = "https://ldlvsoppfiinpwchycfb.supabase.co";
 const SUPABASE_KEY = "sb_publishable_R-E5CGtY_mFEtF-NDfPuLg_mbFMBjPV";
 
 // Inisialisasi Client Supabase (otomatis mendeteksi CDN @supabase/supabase-js@2)
-const sb = (typeof window !== "undefined" && window.supabase)
+// Inisialisasi Client Supabase (otomatis mendeteksi CDN @supabase/supabase-js@2)
+const sb = (typeof window !== "undefined" && window.supabase && typeof window.supabase.createClient === "function")
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
   : null;
+
+// Expose ke global window agar terbaca oleh script lain (termasuk import hasil scan)
+if (typeof window !== "undefined" && sb) {
+  window.sb = sb;
+  window.supabaseClient = sb;
+}
 
 // ============================================================================
 // HELPER CHUNKING SUPABASE (ANTI "Warp: Request headers too large")
