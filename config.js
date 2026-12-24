@@ -1,10 +1,9 @@
 // ============================================================================
-// KONFIGURASI SUPABASE POSTGRESQL, REALTIME & ENGINE NORMALISASI SKU (v9.5)
+// KONFIGURASI SUPABASE POSTGRESQL, REALTIME & ENGINE NORMALISASI SKU (v9.6)
 // ============================================================================
 const SUPABASE_URL = "https://ldlvsoppfiinpwchycfb.supabase.co";
 const SUPABASE_KEY = "sb_publishable_R-E5CGtY_mFEtF-NDfPuLg_mbFMBjPV";
 
-// Inisialisasi Client Supabase (otomatis mendeteksi CDN @supabase/supabase-js@2)
 // Inisialisasi Client Supabase (otomatis mendeteksi CDN @supabase/supabase-js@2)
 const sb = (typeof window !== "undefined" && window.supabase && typeof window.supabase.createClient === "function")
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
@@ -19,6 +18,30 @@ if (typeof window !== "undefined" && sb) {
 // ============================================================================
 // HELPER CHUNKING SUPABASE (ANTI "Warp: Request headers too large")
 // ============================================================================
+async function sbSelectInChunks(tableName, selectCols, columnName, values, chunkSize = 80) {
+  const results = [];
+  for (let i = 0; i < values.length; i += chunkSize) {
+    const chunk = values.slice(i, i + chunkSize);
+    const { data, error } = await sb
+      .from(tableName)
+      .select(selectCols)
+      .in(columnName, chunk);
+    if (error) throw error;
+    if (data && data.length) results.push(...data);
+  }
+  return results;
+}
+
+async function sbUpsertInChunks(tableName, rows, onConflictCol, chunkSize = 100) {
+  for (let i = 0; i < rows.length; i += chunkSize) {
+    const chunk = rows.slice(i, i + chunkSize);
+    const { error } = await sb
+      .from(tableName)
+      .upsert(chunk, { onConflict: onConflictCol });
+    if (error) throw error;
+  }
+}
+
 async function sbDeleteInChunks(tableName, columnName, values, chunkSize = 500) {
   let totalDeleted = 0;
   for (let i = 0; i < values.length; i += chunkSize) {
@@ -63,8 +86,6 @@ function parseSkuItemsBreakdown(skuStr, skuUtamaList = []) {
   const map = {};
   if (!clean || clean === "-") return map;
 
-  // Prioritaskan Kamus SKU Utama Gudang (HL100 -> HL50 -> HL10 -> HL, dll.)
-  // sehingga HL104 terbaca sebagai HL10 = 4 (bukan HL = 104)
   const sourceUtama = (Array.isArray(skuUtamaList) && skuUtamaList.length > 0)
     ? skuUtamaList
     : (typeof window !== "undefined" && Array.isArray(window.skuUtamaList) ? window.skuUtamaList : []);
@@ -96,7 +117,6 @@ function parseSkuItemsBreakdown(skuStr, skuUtamaList = []) {
     }
   }
 
-  // Fallback untuk kode di luar SKU Utama
   const tokens = clean.match(/([A-Z]+)(\d*)/g);
   if (tokens && tokens.join("") === clean) {
     tokens.forEach(tok => {
@@ -135,7 +155,6 @@ function mapEkspedisiBackend(rawExp, expMapObj) {
   if (!clean) return "LAINNYA";
   if (expMapObj && expMapObj[clean]) return expMapObj[clean];
 
-  // 1. Cek INSTAN & SAMEDAY paling atas agar tidak tertangkap ANTERAJA / SHOPEE
   if (
     clean.includes("GRAB") ||
     clean.includes("GOSEND") ||
@@ -147,15 +166,12 @@ function mapEkspedisiBackend(rawExp, expMapObj) {
     return "INSTAN & SAMEDAY";
   }
 
-  // 2. Cek SHOPEE KILAT sebelum SHOPEE / SPX
   if (clean.includes("SHOPEE KILAT") || clean === "KILAT") return "SHOPEE KILAT";
 
-  // 3. Cek J&T TIKTOK sebelum J&T biasa
   if ((clean.includes("J&T") || clean.includes("JNT")) && (clean.includes("TIKTOK") || clean.includes("TOKOPEDIA"))) {
     return "J&T TIKTOK";
   }
 
-  // 4. Cek kurir spesifik lain sebelum SHOPEE / SPX
   if (clean.includes("ANTERAJA")) return "ANTERAJA";
   if (clean.includes("J&T") || clean.includes("JNT")) return "J&T";
   if (clean.includes("GTL") || clean.includes("GOTO")) return "GTL";
@@ -163,7 +179,6 @@ function mapEkspedisiBackend(rawExp, expMapObj) {
   if (clean.includes("SICEPAT")) return "SICEPAT";
   if (clean.includes("IDX") || clean.includes("ID EXPRESS") || clean.includes("IDEXPRESS") || clean.includes("SHOPEEIDX") || clean.includes("SHOPEEIDXPRESS")) return "IDX";
 
-  // 5. Terakhir baru SPX / SHOPEE
   if (clean.includes("SPX") || clean.includes("SHOPEE") || clean.includes("SHOPEEXPRESS") || clean.includes("SHOPEXPRESS")) {
     return "SPX";
   }
@@ -556,12 +571,7 @@ async function sbHandleSaveOrders(data) {
   const rowsToUpsert = Array.from(dedupMap.values());
   if (!rowsToUpsert.length) return { status: "error", message: "Tidak ada resi valid." };
 
-  const { error } = await sb
-    .from("Master_Orders")
-    .upsert(rowsToUpsert, { onConflict: "Resi" });
-
-  if (error) throw error;
-
+  await sbUpsertInChunks("Master_Orders", rowsToUpsert, "Resi", 100);
   await sbRevalidatePendingScans();
 
   return {
@@ -581,12 +591,8 @@ async function sbRevalidatePendingScans() {
   const resiList = [...new Set(pendingScans.map(s => String(s.Resi || "").trim().toUpperCase()).filter(Boolean))];
   if (!resiList.length) return;
 
-  const { data: matchedOrders, error: ordErr } = await sb
-    .from("Master_Orders")
-    .select("Resi, Ekspedisi_Group, SKU_Normalized, PT_CV")
-    .in("Resi", resiList);
-
-  if (ordErr || !matchedOrders || matchedOrders.length === 0) return;
+  const matchedOrders = await sbSelectInChunks("Master_Orders", "Resi, Ekspedisi_Group, SKU_Normalized, PT_CV", "Resi", resiList, 80);
+  if (!matchedOrders.length) return;
 
   const orderMap = {};
   matchedOrders.forEach(o => {
@@ -635,7 +641,7 @@ async function sbRevalidatePendingScans() {
 }
 
 // ----------------------------------------------------------------------------
-// 4. SUBMIT SCAN DARI HP SCANNER (TUNGGAL & BATCH)
+// 4. SUBMIT SCAN DARI HP SCANNER & IMPORT BATCH (ANTI DUPLIKAT Scan_Logs_pkey)
 // ----------------------------------------------------------------------------
 async function sbHandleSubmitScan(data) {
   return await sbHandleSubmitScanBatch({
@@ -645,16 +651,30 @@ async function sbHandleSubmitScan(data) {
 }
 
 async function sbHandleSubmitScanBatch(data) {
-  const scans = Array.isArray(data.scans) ? data.scans : [];
-  if (!scans.length) {
+  const rawScans = Array.isArray(data.scans) ? data.scans : [];
+  if (!rawScans.length) {
     return { status: "error", message: "Daftar scan batch kosong." };
   }
 
-  const resiList = [...new Set(scans.map(s => String(s.resi || "").trim().toUpperCase()).filter(Boolean))];
-  const [resExp, resOrders, resExistingScans] = await Promise.all([
+  // Deduplikasi berdasarkan Resi di dalam batch yang sama (ambil baris terakhir)
+  const dedupScanMap = new Map();
+  rawScans.forEach(item => {
+    const resi = String(item.resi || "").trim().toUpperCase();
+    const skuScan = String(item.sku_scan || item.sku || "").trim().toUpperCase();
+    if (!resi || !skuScan) return;
+    dedupScanMap.set(resi, { ...item, resi, sku_scan: skuScan });
+  });
+
+  const scans = Array.from(dedupScanMap.values());
+  if (!scans.length) {
+    return { status: "error", message: "Tidak ada baris scan valid (resi & SKU wajib terisi)." };
+  }
+
+  const resiList = scans.map(s => s.resi);
+  const [resExp, matchedOrders, matchedExistingScans] = await Promise.all([
     sb.from("Master_Ekspedisi").select("*"),
-    sb.from("Master_Orders").select("Resi, Ekspedisi_Group, SKU_Normalized, PT_CV").in("Resi", resiList),
-    sb.from("Scan_Logs").select("Scan_ID, Resi, PT_CV").in("Resi", resiList)
+    sbSelectInChunks("Master_Orders", "Resi, Ekspedisi_Group, SKU_Normalized, PT_CV", "Resi", resiList, 80),
+    sbSelectInChunks("Scan_Logs", "Scan_ID, Resi, PT_CV", "Resi", resiList, 80)
   ]);
 
   const expMap = {};
@@ -665,7 +685,7 @@ async function sbHandleSubmitScanBatch(data) {
   });
 
   const orderMap = {};
-  (resOrders.data || []).forEach(o => {
+  matchedOrders.forEach(o => {
     orderMap[String(o.Resi || "").trim().toUpperCase()] = {
       ekspedisi: String(o.Ekspedisi_Group || "").trim().toUpperCase(),
       sku: String(o.SKU_Normalized || "").trim().toUpperCase(),
@@ -674,7 +694,7 @@ async function sbHandleSubmitScanBatch(data) {
   });
 
   const existingScanByResi = {};
-  (resExistingScans.data || []).forEach(s => {
+  matchedExistingScans.forEach(s => {
     existingScanByResi[String(s.Resi || "").trim().toUpperCase()] = {
       scan_id: s.Scan_ID,
       pt_cv: cleanPtCvDbValue(s.PT_CV)
@@ -682,18 +702,15 @@ async function sbHandleSubmitScanBatch(data) {
   });
 
   const nowIso = new Date().toISOString();
-  const toInsert = [];
-  const toUpdatePromises = [];
+  const rowsToUpsert = [];
   let lastResult = { validation: "BENAR", warning_ekspedisi: false, message: "KLOP / BENAR" };
 
   scans.forEach((item, idx) => {
     const pic = String(item.pic || data.pic || "scanner@nsr.com").trim().toLowerCase();
     const rawExp = String(item.ekspedisi_scan || item.ekspedisi || "").trim().toUpperCase();
     const ekspedisiScan = mapEkspedisiBackend(rawExp, expMap);
-    const resi = String(item.resi || "").trim().toUpperCase();
-    const skuScan = String(item.sku_scan || item.sku || "").trim().toUpperCase();
-
-    if (!resi || !skuScan) return;
+    const resi = item.resi;
+    const skuScan = item.sku_scan;
 
     const matchedOrder = orderMap[resi] || null;
     let statusValidasi = "BLM_INPUT";
@@ -730,45 +747,27 @@ async function sbHandleSubmitScanBatch(data) {
       || cleanPtCvDbValue(item.pt_cv)
       || "";
 
-    if (existingScan && existingScan.scan_id) {
-      toUpdatePromises.push(
-        sb.from("Scan_Logs")
-          .update({
-            Timestamp: nowIso,
-            PIC: pic,
-            Ekspedisi_Scan: ekspedisiScan,
-            SKU_Scan: skuScan,
-            Status_Validasi: statusValidasi,
-            Keterangan_Error: ketError,
-            PT_CV: resolvedPtCv,
-            Last_Edited: nowIso
-          })
-          .eq("Scan_ID", existingScan.scan_id)
-      );
-    } else {
-      const newScanId = `SCN-${Date.now()}-${idx}-${Math.floor(100 + Math.random() * 900)}`;
-      toInsert.push({
-        Scan_ID: newScanId,
-        Timestamp: nowIso,
-        PIC: pic,
-        Ekspedisi_Scan: ekspedisiScan,
-        Resi: resi,
-        SKU_Scan: skuScan,
-        Status_Validasi: statusValidasi,
-        Keterangan_Error: ketError,
-        PT_CV: resolvedPtCv,
-        Last_Edited: null,
-        Titipan_Date: ""
-      });
-    }
+    const finalScanId = (existingScan && existingScan.scan_id)
+      ? existingScan.scan_id
+      : `SCN-${Date.now()}-${idx}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    rowsToUpsert.push({
+      Scan_ID: finalScanId,
+      Timestamp: nowIso,
+      PIC: pic,
+      Ekspedisi_Scan: ekspedisiScan,
+      Resi: resi,
+      SKU_Scan: skuScan,
+      Status_Validasi: statusValidasi,
+      Keterangan_Error: ketError,
+      PT_CV: resolvedPtCv,
+      Last_Edited: existingScan ? nowIso : null,
+      Titipan_Date: ""
+    });
   });
 
-  if (toInsert.length > 0) {
-    const { error: insErr } = await sb.from("Scan_Logs").insert(toInsert);
-    if (insErr) throw insErr;
-  }
-  if (toUpdatePromises.length > 0) {
-    await Promise.all(toUpdatePromises);
+  if (rowsToUpsert.length > 0) {
+    await sbUpsertInChunks("Scan_Logs", rowsToUpsert, "Scan_ID", 100);
   }
 
   return {
@@ -777,7 +776,7 @@ async function sbHandleSubmitScanBatch(data) {
     warning_ekspedisi: lastResult.warning_ekspedisi,
     message: scans.length === 1
       ? lastResult.message
-      : `${toInsert.length + toUpdatePromises.length} dari ${scans.length} resi berhasil divalidasi.`
+      : `${rowsToUpsert.length} dari ${rawScans.length} baris scan berhasil divalidasi & disimpan.`
   };
 }
 
@@ -788,12 +787,7 @@ async function sbHandleMarkTitipanBesok(data) {
   const resiList = Array.isArray(data.resi_list) ? data.resi_list.map(r => String(r).trim().toUpperCase()).filter(Boolean) : [];
   if (!resiList.length) return { status: "error", message: "Pilih minimal 1 resi titipan." };
 
-  const { data: scans, error } = await sb
-    .from("Scan_Logs")
-    .select("Scan_ID, Timestamp, Resi")
-    .in("Resi", resiList);
-
-  if (error) throw error;
+  const scans = await sbSelectInChunks("Scan_Logs", "Scan_ID, Timestamp, Resi", "Resi", resiList, 80);
 
   const todayYMD = getTodayJakartaYMD();
   const nowIso = new Date().toISOString();
@@ -1111,13 +1105,13 @@ async function sbRevalidateAllScansForResis(resiList) {
   const cleanList = [...new Set((resiList || []).map(r => String(r || "").trim().toUpperCase()).filter(Boolean))];
   if (!cleanList.length) return;
 
-  const [resOrders, resScans] = await Promise.all([
-    sb.from("Master_Orders").select("Resi, Ekspedisi_Group, SKU_Normalized, PT_CV").in("Resi", cleanList),
-    sb.from("Scan_Logs").select("*").in("Resi", cleanList)
+  const [matchedOrders, matchedScans] = await Promise.all([
+    sbSelectInChunks("Master_Orders", "Resi, Ekspedisi_Group, SKU_Normalized, PT_CV", "Resi", cleanList, 80),
+    sbSelectInChunks("Scan_Logs", "*", "Resi", cleanList, 80)
   ]);
 
   const orderMap = {};
-  (resOrders.data || []).forEach(o => {
+  matchedOrders.forEach(o => {
     orderMap[String(o.Resi || "").trim().toUpperCase()] = {
       ekspedisi: String(o.Ekspedisi_Group || "").trim().toUpperCase(),
       sku: String(o.SKU_Normalized || "").trim().toUpperCase(),
@@ -1125,7 +1119,7 @@ async function sbRevalidateAllScansForResis(resiList) {
     };
   });
 
-  const updates = (resScans.data || []).map(s => {
+  const updates = matchedScans.map(s => {
     const resi = String(s.Resi || "").trim().toUpperCase();
     const expScan = String(s.Ekspedisi_Scan || "").trim().toUpperCase();
     const skuScan = String(s.SKU_Scan || "").trim().toUpperCase();
@@ -1298,8 +1292,7 @@ async function sbHandleBulkUploadAlias(data) {
   const rows = Array.from(dedupMap.values());
   if (!rows.length) return { status: "error", message: "Format item tidak valid." };
 
-  const { error } = await sb.from("Master_SKU_Alias").upsert(rows, { onConflict: "Kode_Mentah" });
-  if (error) throw error;
+  await sbUpsertInChunks("Master_SKU_Alias", rows, "Kode_Mentah", 100);
 
   return {
     status: "ok",
@@ -1389,7 +1382,6 @@ async function sbHandleExecuteDailyReset(data) {
     }
   });
 
-  // 1. Update carry-over (pakai chunking agar aman walau jumlahnya banyak)
   if (ordersToKeepUpdate.length > 0) {
     await sbUpdateInChunks(
       "Master_Orders",
@@ -1410,7 +1402,6 @@ async function sbHandleExecuteDailyReset(data) {
     );
   }
 
-  // 2. Hapus Master_Orders
   if (ordersToKeepUpdate.length === 0) {
     if (ordersToDeleteIds.length > 0) {
       const { error: delOrdErr } = await sb
@@ -1423,7 +1414,6 @@ async function sbHandleExecuteDailyReset(data) {
     await sbDeleteInChunks("Master_Orders", "Id", ordersToDeleteIds, 80);
   }
 
-  // 3. Hapus Scan_Logs
   if (scansToKeepUpdate.length === 0) {
     if (scansToDeleteIds.length > 0) {
       const { error: delScnErr } = await sb
