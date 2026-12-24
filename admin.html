@@ -1,0 +1,2048 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin WMS - Gudang Depok</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js?v=10"></script>
+  <script src="tutup-buku.js?v=9"></script>
+  <script src="login.js?v=9"></script>
+
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  </script>
+  <style>
+    @keyframes toastSlideIn {
+      from { opacity: 0; transform: translateX(110%); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    @keyframes toastFadeOut {
+      from { opacity: 1; transform: translateX(0); }
+      to { opacity: 0; transform: translateX(110%); }
+    }
+    @keyframes rowPulseHighlight {
+      0%, 100% { background-color: #fef08a; box-shadow: inset 0 0 0 2px #eab308; }
+      50% { background-color: #fde047; box-shadow: inset 0 0 0 3px #ca8a04; }
+    }
+    .toast-enter { animation: toastSlideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    .toast-exit { animation: toastFadeOut 0.25s ease-in forwards; }
+    .highlight-target-row { animation: rowPulseHighlight 1s ease-in-out 3; background-color: #fef9c3 !important; }
+  </style>
+</head>
+<body class="bg-slate-100 pb-16 font-sans">
+
+  <!-- CONTAINER FLOATING TOAST & PERSISTENT ERROR ALERTS (POJOK KANAN ATAS) -->
+  <div id="floatingToastContainer" class="fixed top-14 sm:top-16 right-3 sm:right-4 z-[9999] flex flex-col gap-2 w-[calc(100vw-1.5rem)] max-w-sm pointer-events-none"></div>
+
+  <!-- HEADER ADMIN (FREEZE / STICKY DI PALING ATAS + INFO AKUN LOGIN) -->
+  <header id="topAdminBar" class="sticky top-0 z-40 bg-slate-900/95 backdrop-blur-md text-white px-4 py-2.5 flex flex-wrap justify-between items-center gap-2 shadow-md border-b border-slate-800">
+    <div class="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
+      <div>
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-sm sm:text-base font-extrabold tracking-tight leading-none">Admin Control WMS</h1>
+          <!-- Badge Nama Akun & Username yang sedang login -->
+          <div id="adminLoggedUserBadge" class="inline-flex items-center gap-1.5 bg-slate-800 border border-slate-700 px-2.5 py-0.5 rounded-full text-[11px]">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span id="adminHeaderNama" class="font-bold text-emerald-300 truncate max-w-[120px] sm:max-w-[180px]">Admin</span>
+            <span id="adminHeaderUsername" class="text-slate-400 font-mono text-[10px] truncate max-w-[140px] sm:max-w-[200px]"></span>
+          </div>
+        </div>
+        <p class="hidden sm:block text-[10px] text-slate-400 mt-0.5">Parser Order, Inputan Libur/Minggu, PT/CV, Crosscheck Pivot &amp; Laporan</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <button type="button" onclick="openTutupBukuModal()" class="bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs shadow-sm flex items-center gap-1 transition">
+        <span>&#128218;</span>
+        <span>Tutup Buku</span>
+      </button>
+      <a href="index.html" class="bg-sky-500 hover:bg-sky-600 text-white text-[11px] font-bold px-2.5 sm:px-3 py-1.5 rounded-xl shrink-0 transition shadow-sm">
+        &larr; Ke Scanner
+      </a>
+    </div>
+  </header>
+
+  <!-- Navigasi 5 Tab Utama -->
+  <div class="max-w-7xl mx-auto px-3 mt-3">
+    <div class="grid grid-cols-2 sm:grid-cols-5 gap-1.5 bg-white p-1.5 rounded-2xl shadow-sm">
+      <button onclick="switchMainTab('dashboard')" id="navDashboard" class="py-2 px-2 text-xs font-bold rounded-xl bg-blue-600 text-white">1. Progress &amp; Rekap</button>
+      <button onclick="switchMainTab('crosscheck')" id="navCrosscheck" class="py-2 px-2 text-xs font-bold rounded-xl text-slate-600 flex items-center justify-center gap-1">
+        <span>2. Crosscheck Pivot</span>
+        <span id="badgeCrosscheckDiff" class="hidden bg-rose-600 text-white text-[10px] font-extrabold px-1.5 py-0.2 rounded-full">0</span>
+      </button>
+      <button onclick="switchMainTab('parser')" id="navParser" class="py-2 px-2 text-xs font-bold rounded-xl text-slate-600">3. Input Order</button>
+      <button onclick="switchMainTab('laporan')" id="navLaporan" class="py-2 px-2 text-xs font-bold rounded-xl text-slate-600">4. Laporan &amp; Ekspedisi</button>
+      <button onclick="switchMainTab('kamus')" id="navKamus" class="py-2 px-2 text-xs font-bold rounded-xl text-slate-600">5. Kamus &amp; PT/CV (<span id="badgeTotalKamus">0</span>)</button>
+    </div>
+  </div>
+
+  <!-- TAB 1: DASHBOARD, ALERT & 4 TABEL REKAP -->
+  <div id="secDashboard" class="max-w-7xl mx-auto px-3 mt-3 space-y-3">
+
+    <!-- STICKY / FREEZE HEADER COMPACT: PROGRESS PEMENUHAN ORDER & PERINGATAN SCAN -->
+    <div id="stickyDashHeader" class="sticky top-[44px] sm:top-[52px] z-30 bg-slate-100/95 backdrop-blur-md pt-1 pb-2 -mx-3 px-3 border-b border-slate-200/80 shadow-sm space-y-1.5">
+
+      <!-- KARTU PROGRESS PEMENUHAN ORDER (COMPACT) -->
+      <div class="bg-white rounded-xl p-2.5 sm:px-3.5 sm:py-2.5 shadow-sm border border-slate-200/90 space-y-1.5">
+        <div class="flex flex-wrap justify-between items-center gap-1.5">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <h2 class="font-bold text-slate-800 text-[11px] sm:text-xs">Progress Pemenuhan Order</h2>
+            <span id="dashSyncIndicator" class="text-[9px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.2 rounded-full font-semibold">Live</span>
+            <div id="dashInputDateBadges" class="flex flex-wrap items-center gap-1"></div>
+          </div>
+          <div class="flex flex-wrap items-center gap-1">
+            <button type="button" onclick="openTitipanBesokModal()" class="text-[10px] bg-amber-500 hover:bg-amber-600 text-slate-950 px-2 py-0.5 rounded-md font-extrabold shadow-sm transition flex items-center gap-1">
+              <span>&#128230; Titipan</span>
+              <span id="badgeUninputForTitipan" class="bg-slate-900 text-white text-[9px] px-1 py-0.1 rounded-full">0</span>
+            </button>
+            <button type="button" onclick="copyWaBelumScanOrInput()" class="text-[10px] bg-emerald-600 hover:bg-emerald-700 text-white px-2 py-0.5 rounded-md font-bold shadow-sm transition flex items-center gap-1">
+              <span>&#128203; WA</span>
+            </button>
+            <button type="button" onclick="loadDashboard()" class="text-[10px] bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded-md font-semibold text-blue-600 transition">&#8635; Refresh</button>
+            <button type="button" id="btnToggleStickyDetails" onclick="toggleStickyProgressDetails()" class="text-[10px] bg-slate-800 hover:bg-slate-900 text-white px-2 py-0.5 rounded-md font-bold transition">
+              Sembunyikan Detail
+            </button>
+          </div>
+        </div>
+
+        <div class="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 space-y-1">
+          <div class="flex flex-wrap justify-between items-center gap-1.5">
+            <div class="flex items-baseline gap-1.5">
+              <span id="progressPercentBig" class="text-base sm:text-lg font-black text-emerald-600 tracking-tight leading-none">0%</span>
+              <span class="text-[10px] font-semibold text-slate-500">Terpenuhi</span>
+            </div>
+            <div class="flex items-center gap-1 text-[10px] font-bold">
+              <span class="bg-white border border-slate-200 px-1.5 py-0.2 rounded text-slate-700">Input: <b id="dashTotalOrder" class="font-mono">0</b></span>
+              <span class="bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded text-emerald-700">Lolos: <b id="dashTerpenuhi" class="font-mono">0</b></span>
+              <span class="bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded text-amber-700">Belum: <b id="dashBelum" class="font-mono">0</b></span>
+              <span id="progressFractionText" class="hidden sm:inline-block text-[10px] font-mono font-bold text-slate-700 bg-white px-1.5 py-0.2 rounded border border-slate-200">
+                0 / 0 Order
+              </span>
+            </div>
+          </div>
+
+          <div class="w-full bg-slate-200/90 rounded-full h-2 p-0.2 overflow-hidden shadow-inner">
+            <div id="progressBarFill" class="bg-gradient-to-r from-emerald-500 to-teal-500 h-full rounded-full transition-all duration-500 ease-out" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div id="stickyProgressDetailsWrap" class="max-h-20 sm:max-h-24 overflow-y-auto pr-0.5">
+          <div id="miniExpeditionProgressGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-1"></div>
+        </div>
+      </div>
+
+      <!-- DETEKSI SALAH SCAN, DUPLIKAT, BEDA EKSPEDISI & BELUM INPUT (COMPACT) -->
+      <div id="errorAlertCard" class="bg-white rounded-xl px-2.5 py-2 sm:px-3.5 sm:py-2 shadow-sm border border-slate-200">
+        <div class="flex justify-between items-center gap-2">
+          <h3 class="font-bold text-rose-700 text-[11px] sm:text-xs flex items-center gap-1.5">
+            <span>&#9888; Peringatan Scan (Salah SKU / Duplikat / Beda Ekspedisi / Belum Input)</span>
+            <span class="bg-rose-600 text-white text-[10px] font-extrabold px-1.5 py-0.1 rounded-full" id="errCount">0</span>
+          </h3>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="openBatchEditExpModal()" class="text-[10px] bg-amber-400 hover:bg-amber-500 text-slate-950 px-2 py-0.5 rounded-md font-extrabold shadow-xs transition">
+              &#9998; Batch Beda Exp
+            </button>
+            <span class="hidden md:inline text-[9px] text-slate-400">Klik item untuk lompat ke baris resi</span>
+            <button type="button" id="btnToggleAlertBody" onclick="toggleErrorAlertBody()" class="text-[10px] bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-2 py-0.5 rounded-md font-bold">
+              Tutup List
+            </button>
+          </div>
+        </div>
+        <div id="errorAlertList" class="mt-1.5 space-y-1 max-h-28 overflow-y-auto text-[11px] pr-0.5">
+          <p class="text-slate-400 italic text-[10px]">Tidak ada kesalahan atau peringatan scan saat ini.</p>
+        </div>
+      </div>
+
+    </div>
+    <!-- END STICKY HEADER -->
+
+    <!-- PANEL FILTER -->
+    <div class="bg-white rounded-2xl p-3.5 sm:p-4 shadow-sm space-y-2.5">
+      <div class="flex flex-wrap justify-between items-center gap-2">
+        <h3 class="font-bold text-slate-800 text-xs uppercase tracking-wide">Filter Data &amp; Aksi Massal</h3>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" onclick="resetDashboardFilters()" class="text-[11px] text-slate-600 hover:underline font-semibold">Reset Filter</button>
+          <button type="button" onclick="openImportScanModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg flex items-center gap-1 shadow-sm">
+            <span>&#128228;</span>
+            <span>Import Scan...</span>
+          </button>
+          <button type="button" onclick="openExportDataModal()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg flex items-center gap-1 shadow-sm">
+            <span>&#128229;</span>
+            <span>Export Excel...</span>
+          </button>
+          <button type="button" onclick="openDeleteFilteredBulkModal()" class="bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg">
+            Hapus Data Terfilter...
+          </button>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 md:grid-cols-6 gap-2">
+        <input type="text" id="filterDashSearch" autocomplete="off" oninput="renderFourRekapTables()" placeholder="Cari Resi / SKU / Tgl..." class="border rounded-xl px-2.5 py-1.5 text-xs col-span-2 md:col-span-1" />
+        <select id="filterDashTanggal" onchange="renderFourRekapTables()" class="border rounded-xl px-2.5 py-1.5 text-xs bg-white font-semibold text-indigo-900">
+          <option value="">Semua Tgl Input</option>
+        </select>
+        <select id="filterDashEkspedisi" onchange="renderFourRekapTables()" class="border rounded-xl px-2.5 py-1.5 text-xs bg-white">
+          <option value="">Semua Ekspedisi</option>
+        </select>
+        <select id="filterDashKloter" onchange="renderFourRekapTables()" class="border rounded-xl px-2.5 py-1.5 text-xs bg-white">
+          <option value="">Semua Kloter</option>
+        </select>
+        <select id="filterDashPtCv" onchange="renderFourRekapTables()" class="border rounded-xl px-2.5 py-1.5 text-xs bg-white">
+          <option value="">Semua PT/CV</option>
+        </select>
+        <select id="filterDashStatus" onchange="renderFourRekapTables()" class="border rounded-xl px-2.5 py-1.5 text-xs bg-white">
+          <option value="">Semua Status</option>
+          <option value="KLOP">Klop / Lolos</option>
+          <option value="BEDA_EKSPEDISI">Lolos (Beda Ekspedisi)</option>
+          <option value="BELUM_SCAN">Belum Scan</option>
+          <option value="SALAH">Salah Scan SKU</option>
+          <option value="DUPLIKAT">Scan Duplikat / Terkirim</option>
+          <option value="BLM_INPUT">Scan Belum Input</option>
+          <option value="TITIPAN">Titipan Besok / Kemarin</option>
+          <option value="PTCV_KOSONG">PT/CV Masih Kosong</option>
+          <option value="INSTAN_SEMENTARA">Instan: Sementara</option>
+          <option value="PERLU_DICEK">Instan: Perlu Dicek</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- BAGIAN A: NON-KILAT (FIT LEBAR LAYAR TANPA SCROLL HORIZONTAL) -->
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-3">
+      <!-- TABEL 1: INPUTAN NON-KILAT -->
+      <div class="bg-white rounded-2xl p-3 sm:p-3.5 shadow-sm space-y-2 min-w-0">
+        <div class="flex justify-between items-center border-b pb-1.5">
+          <h3 class="font-bold text-slate-800 text-xs">1. Inputan Reguler, Ana, Libur &amp; Instan (<span id="cntNonKilatInput">0</span>)</h3>
+          <span class="text-[10px] text-slate-400 shrink-0">Non-Kilat</span>
+        </div>
+        <div class="max-h-[420px] overflow-y-auto overflow-x-hidden border rounded-xl">
+          <table class="w-full table-fixed text-[11px] text-left">
+            <thead class="bg-slate-100 text-slate-600 sticky top-0 z-10">
+              <tr>
+                <th class="p-1.5 w-[34%]">Resi &amp; Tgl Input</th>
+                <th class="p-1.5 w-[18%]">Ekspedisi</th>
+                <th class="p-1.5 w-[18%]">SKU</th>
+                <th class="p-1.5 w-[16%]">Status</th>
+                <th class="p-1.5 w-[14%] text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyNonKilatInput" class="divide-y"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TABEL 2: HASIL SCAN NON-KILAT -->
+      <div class="bg-white rounded-2xl p-3 sm:p-3.5 shadow-sm space-y-2 min-w-0">
+        <div class="flex justify-between items-center border-b pb-1.5">
+          <h3 class="font-bold text-slate-800 text-xs">2. Hasil Scan Reguler, Ana, Libur &amp; Instan (<span id="cntNonKilatScan">0</span>)</h3>
+          <span class="text-[10px] text-slate-400 shrink-0">Log Scan</span>
+        </div>
+        <div class="max-h-[420px] overflow-y-auto overflow-x-hidden border rounded-xl">
+          <table class="w-full table-fixed text-[11px] text-left">
+            <thead class="bg-slate-100 text-slate-600 sticky top-0 z-10">
+              <tr>
+                <th class="p-1.5 w-[34%]">Resi &amp; Waktu / PT</th>
+                <th class="p-1.5 w-[34%]">SKU Scan vs Seharusnya</th>
+                <th class="p-1.5 w-[18%]">Status</th>
+                <th class="p-1.5 w-[14%] text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyNonKilatScan" class="divide-y"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- BAGIAN B: SHOPEE KILAT (FIT LEBAR LAYAR TANPA SCROLL HORIZONTAL) -->
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-3">
+      <!-- TABEL 3: INPUTAN KILAT -->
+      <div class="bg-white rounded-2xl p-3 sm:p-3.5 shadow-sm border border-amber-200 space-y-2 min-w-0">
+        <div class="flex justify-between items-center border-b border-amber-100 pb-1.5">
+          <h3 class="font-bold text-amber-900 text-xs">3. Inputan Shopee Kilat (<span id="cntKilatInput">0</span>)</h3>
+          <span class="bg-amber-100 text-amber-800 font-bold text-[10px] px-2 py-0.5 rounded shrink-0">SHOPEE KILAT</span>
+        </div>
+        <div class="max-h-[420px] overflow-y-auto overflow-x-hidden border rounded-xl">
+          <table class="w-full table-fixed text-[11px] text-left">
+            <thead class="bg-amber-50 text-amber-900 sticky top-0 z-10">
+              <tr>
+                <th class="p-1.5 w-[34%]">Resi &amp; Tgl Input</th>
+                <th class="p-1.5 w-[18%]">Ekspedisi</th>
+                <th class="p-1.5 w-[18%]">SKU</th>
+                <th class="p-1.5 w-[16%]">Status</th>
+                <th class="p-1.5 w-[14%] text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyKilatInput" class="divide-y"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TABEL 4: HASIL SCAN KILAT -->
+      <div class="bg-white rounded-2xl p-3 sm:p-3.5 shadow-sm border border-amber-200 space-y-2 min-w-0">
+        <div class="flex justify-between items-center border-b border-amber-100 pb-1.5">
+          <h3 class="font-bold text-amber-900 text-xs">4. Hasil Scan Shopee Kilat (<span id="cntKilatScan">0</span>)</h3>
+          <span class="bg-amber-100 text-amber-800 font-bold text-[10px] px-2 py-0.5 rounded shrink-0">LOG SCAN KILAT</span>
+        </div>
+        <div class="max-h-[420px] overflow-y-auto overflow-x-hidden border rounded-xl">
+          <table class="w-full table-fixed text-[11px] text-left">
+            <thead class="bg-amber-50 text-amber-900 sticky top-0 z-10">
+              <tr>
+                <th class="p-1.5 w-[34%]">Resi &amp; Waktu / PT</th>
+                <th class="p-1.5 w-[34%]">SKU Scan vs Seharusnya</th>
+                <th class="p-1.5 w-[18%]">Status</th>
+                <th class="p-1.5 w-[14%] text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyKilatScan" class="divide-y"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: CROSSCHECK PIVOT PER EKSPEDISI -->
+  <div id="secCrosscheck" class="hidden max-w-6xl mx-auto px-3 mt-4 space-y-4">
+    <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex flex-wrap justify-between items-center gap-3">
+      <div>
+        <h2 class="font-bold text-slate-800 text-sm">Crosscheck Pivot Otomatis Per Ekspedisi</h2>
+        <p class="text-[11px] text-slate-500">Perbandingan total AWB (Resi) dan rincian Pcs per produk antara <b>Inputan</b> vs <b>Hasil Scan</b>. Klik angka selisih untuk melompat ke resi terkait.</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <select id="filterCrosscheckExp" onchange="renderCrosscheckPivot()" class="border rounded-xl px-3 py-1.5 text-xs font-bold bg-slate-50">
+          <option value="">Semua Ekspedisi</option>
+        </select>
+        <label class="flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-slate-50 border px-2.5 py-1.5 rounded-xl cursor-pointer">
+          <input type="checkbox" id="chkOnlyDiffCrosscheck" onchange="renderCrosscheckPivot()" /> Hanya Selisih
+        </label>
+        <button onclick="loadDashboard()" class="text-xs bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-xl font-bold">&#8635; Sync</button>
+      </div>
+    </div>
+
+    <div id="crosscheckCardsContainer" class="space-y-4">
+      <div class="bg-white rounded-2xl p-8 text-center text-xs text-slate-400 italic">Memuat data crosscheck pivot...</div>
+    </div>
+  </div>
+
+  <!-- TAB 3: INPUT ORDER (4 MODE TERMASUK HARI LIBUR / MINGGU) -->
+  <div id="secParser" class="hidden max-w-5xl mx-auto px-3 mt-4 space-y-4">
+    <div class="bg-white rounded-2xl p-5 shadow-sm space-y-4">
+      <div class="flex gap-2 border-b pb-3 overflow-x-auto">
+        <button onclick="switchParserMode('ana')" id="btnModeAna" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-600 text-white whitespace-nowrap">1. Inputan Ana (Paste / Excel)</button>
+        <button onclick="switchParserMode('kilat')" id="btnModeKilat" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-600 whitespace-nowrap">2. Inputan Kilat (Excel)</button>
+        <button onclick="switchParserMode('instan')" id="btnModeInstan" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-600 whitespace-nowrap">3. Inputan Instan (PDF)</button>
+        <button onclick="switchParserMode('libur')" id="btnModeLibur" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-600 whitespace-nowrap">4. Inputan Hari Libur / Minggu</button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Kloter (Default jika Dashboard kosong)</label>
+          <input type="text" id="inputKloter" value="Kloter 1" class="w-full border rounded-xl px-3 py-2 text-xs" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">PT / CV (Default Kosong agar Fleksibel)</label>
+          <select id="inputPtCv" class="w-full border rounded-xl px-3 py-2 text-xs font-bold bg-white">
+            <option value="">-- Kosong (Isi Nanti di Dashboard) --</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- MODE 1: ANA -->
+      <div id="panelAna" class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Opsi A — Upload File Excel (.xlsx / .xls / .csv):</label>
+          <input type="file" id="fileExcelAna" accept=".xlsx,.xls,.csv" multiple onchange="parseExcelAna(event)" class="w-full border rounded-xl p-2.5 text-xs bg-slate-50" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Opsi B — Tempel Teks Mentah dari Ana:</label>
+          <textarea id="rawTextAna" rows="4" placeholder="Tempel seluruh baris data teks dari Ana..." class="w-full border rounded-xl p-3 text-xs font-mono"></textarea>
+          <button type="button" onclick="parseDataAna()" class="mt-2 w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-xl text-xs">+ Tambahkan Teks Tempel ke Antrean Preview</button>
+        </div>
+        
+        <!-- OPSI C: PASTE DARI SPREADSHEET ANA -->
+        <div class="border border-slate-200 rounded-xl p-3.5 bg-slate-50/60 space-y-3">
+          <div class="flex flex-wrap justify-between items-center gap-2">
+            <div>
+              <h4 class="font-bold text-slate-800 text-xs">Opsi C — Input / Paste Langsung ala Spreadsheet (Format Ana)</h4>
+              <p class="text-[11px] text-slate-500">Paste sebagian atau seluruh kolom dari Excel Ana (No. Pesanan, No. Resi, SKU, Qty, Ekspedisi), lalu lengkapi sisanya.</p>
+            </div>
+            <button type="button" id="btnToggleAnaGrid" onclick="toggleAnaSpreadsheetGrid()" class="bg-sky-600 hover:bg-sky-700 text-white font-bold px-3.5 py-2 rounded-xl text-xs shadow-sm transition flex items-center gap-1.5">
+              <span>&#128202; Paste dari Spreadsheet</span>
+            </button>
+          </div>
+          
+          <div id="anaSpreadsheetWrapper" class="hidden space-y-2.5 pt-2 border-t border-slate-200">
+            <div class="flex flex-wrap justify-between items-center gap-2 bg-white p-2 rounded-xl border border-slate-200">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button type="button" onclick="addAnaGridRows(5)" class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold px-2.5 py-1 rounded-lg text-[11px]">+ 5 Baris</button>
+                <button type="button" onclick="fillEmptyNoOrderInAnaGrid('RESI')" class="bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold px-2.5 py-1 rounded-lg text-[11px]">Isi No. Pesanan = Resi</button>
+                <button type="button" onclick="fillEmptyNoOrderInAnaGrid('DASH')" class="bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold px-2.5 py-1 rounded-lg text-[11px]">Isi No. Pesanan = "-"</button>
+                <button type="button" onclick="clearAnaGridRows()" class="text-rose-600 hover:underline font-semibold px-2 py-1 text-[11px]">Bersihkan Grid</button>
+              </div>
+              <button type="button" onclick="submitAnaGridToQueue()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-4 py-1.5 rounded-xl text-xs shadow-sm">
+                Kirim Grid Ana ke Antrean &rarr;
+              </button>
+            </div>
+            
+            <div class="overflow-x-auto max-h-80 border border-slate-300 rounded-xl bg-white shadow-inner">
+              <table class="w-full border-collapse text-xs">
+                <thead class="bg-sky-600 text-white sticky top-0 z-10 text-[11px]">
+                  <tr>
+                    <th class="border border-sky-700 py-1.5 px-1 text-center w-8">#</th>
+                    <th class="border border-sky-700 py-1.5 px-2 text-left">No. Pesanan <span class="text-sky-200 font-normal">(Opsional / "-")</span></th>
+                    <th class="border border-sky-700 py-1.5 px-2 text-left">No. Resi</th>
+                    <th class="border border-sky-700 py-1.5 px-2 text-left">SKU</th>
+                    <th class="border border-sky-700 py-1.5 px-1 text-center w-14">Qty</th>
+                    <th class="border border-sky-700 py-1.5 px-2 text-left">Ekspedisi</th>
+                    <th class="border border-sky-700 py-1.5 px-1 text-center w-8"></th>
+                  </tr>
+                </thead>
+                <tbody id="anaGridBody"></tbody>
+              </table>
+            </div>
+            <p class="text-[10px] text-slate-500">Tips: Klik sel mana saja lalu tekan <b>Ctrl+V / Tempel</b> dari Excel/Sheets. Kolom otomatis terisi ke bawah &amp; ke samping, serta menggabungkan SKU untuk resi yang sama.</p>
+          </div>
+        </div>
+        
+        <div id="anaStatusText" class="text-[11px] font-semibold text-blue-600"></div>
+      </div>
+
+      <!-- MODE 2: KILAT -->
+      <div id="panelKilat" class="hidden space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Opsi A — Upload File Excel Shopee Kilat (.xlsx / .xls / .csv):</label>
+          <input type="file" id="fileExcelKilat" accept=".xlsx,.xls,.csv" multiple onchange="parseExcelKilat(event)" class="w-full border rounded-xl p-2.5 text-xs bg-slate-50" />
+        </div>
+        
+        <!-- OPSI B: PASTE DARI SPREADSHEET KILAT -->
+        <div class="border border-amber-200 rounded-xl p-3.5 bg-amber-50/40 space-y-3">
+          <div class="flex flex-wrap justify-between items-center gap-2">
+            <div>
+              <h4 class="font-bold text-amber-950 text-xs">Opsi B — Input / Paste Langsung ala Spreadsheet (Format Shopee Kilat)</h4>
+              <p class="text-[11px] text-slate-600">Kriteria sama dengan Excel Kilat: Ekspedisi otomatis <b>SHOPEE KILAT</b>, resi kosong dilewati, dan resi yang sama otomatis digabung SKU + dijumlahkan Qty-nya.</p>
+            </div>
+            <button type="button" id="btnToggleKilatGrid" onclick="toggleKilatSpreadsheetGrid()" class="bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold px-3.5 py-2 rounded-xl text-xs shadow-sm transition flex items-center gap-1.5">
+              <span>&#128202; Paste dari Spreadsheet</span>
+            </button>
+          </div>
+          
+          <div id="kilatSpreadsheetWrapper" class="hidden space-y-2.5 pt-2 border-t border-amber-200">
+            <div class="flex flex-wrap justify-between items-center gap-2 bg-white p-2 rounded-xl border border-amber-200">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button type="button" onclick="addKilatGridRows(5)" class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold px-2.5 py-1 rounded-lg text-[11px]">+ 5 Baris</button>
+                <button type="button" onclick="fillEmptyNoOrderInKilatGrid('RESI')" class="bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold px-2.5 py-1 rounded-lg text-[11px]">Isi No. Pesanan = Resi</button>
+                <button type="button" onclick="fillEmptyNoOrderInKilatGrid('DASH')" class="bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold px-2.5 py-1 rounded-lg text-[11px]">Isi No. Pesanan = "-"</button>
+                <button type="button" onclick="clearKilatGridRows()" class="text-rose-600 hover:underline font-semibold px-2 py-1 text-[11px]">Bersihkan Grid</button>
+              </div>
+              <button type="button" onclick="submitKilatGridToQueue()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-4 py-1.5 rounded-xl text-xs shadow-sm">
+                Kirim Grid Kilat ke Antrean &rarr;
+              </button>
+            </div>
+            
+            <div class="overflow-x-auto max-h-80 border border-amber-300 rounded-xl bg-white shadow-inner">
+              <table class="w-full border-collapse text-xs">
+                <thead class="bg-amber-500 text-slate-950 sticky top-0 z-10 text-[11px]">
+                  <tr>
+                    <th class="border border-amber-600 py-1.5 px-1 text-center w-8">#</th>
+                    <th class="border border-amber-600 py-1.5 px-2 text-left">No. Pesanan <span class="text-amber-900 font-normal">(Opsional / "-")</span></th>
+                    <th class="border border-amber-600 py-1.5 px-2 text-left">No. Resi <span class="text-amber-900 font-normal">(Wajib)</span></th>
+                    <th class="border border-amber-600 py-1.5 px-2 text-left">SKU</th>
+                    <th class="border border-amber-600 py-1.5 px-1 text-center w-14">Qty</th>
+                    <th class="border border-amber-600 py-1.5 px-2 text-center w-28">Ekspedisi</th>
+                    <th class="border border-amber-600 py-1.5 px-1 text-center w-8"></th>
+                  </tr>
+                </thead>
+                <tbody id="kilatGridBody"></tbody>
+              </table>
+            </div>
+            <p class="text-[10px] text-slate-600">Tips: Klik sel mana saja (misal kolom <b>No. Pesanan</b> atau <b>No. Resi</b>), lalu tekan <b>Ctrl+V / Tempel</b> dari Excel Shopee Kilat.</p>
+          </div>
+        </div>
+        
+        <div id="excelStatusText" class="text-[11px] font-semibold text-blue-600"></div>
+      </div>
+
+      <!-- MODE 3: INSTAN -->
+      <div id="panelInstan" class="hidden space-y-3">
+        <label class="block text-xs font-semibold text-slate-600">Pilih File PDF Resi Instan / Sameday:</label>
+        <input type="file" id="filePdfInstan" accept=".pdf,application/pdf" multiple onchange="parsePdfInstan(event)" class="w-full border rounded-xl p-2.5 text-xs bg-slate-50" />
+        <div class="flex justify-between items-center">
+          <span id="pdfStatusText" class="text-[11px] font-semibold text-blue-600"></span>
+          <button type="button" onclick="toggleRawPdfDebug()" id="btnTogglePdfDebug" class="hidden text-[11px] text-slate-500 underline">Lihat Teks Mentah PDF</button>
+        </div>
+        <pre id="rawPdfDebugBox" class="hidden bg-slate-900 text-emerald-400 p-3 rounded-xl text-[10px] max-h-40 overflow-y-auto whitespace-pre-wrap"></pre>
+      </div>
+
+      <!-- MODE 4: INPUTAN HARI LIBUR / MINGGU -->
+      <div id="panelLibur" class="hidden space-y-4">
+        <div class="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3.5 space-y-2.5">
+          <div class="flex flex-wrap justify-between items-center gap-2">
+            <div>
+              <h4 class="font-bold text-indigo-950 text-xs">Opsi A — Upload File Excel Hari Libur / Minggu (Mendukung 2 Format)</h4>
+              <p class="text-[11px] text-slate-600 mt-0.5">Format 1 (Shopee: <i>Nomor Pesanan, Nama Jasa Kirim, Nomor Resi, SKU, Jumlah</i>) &amp; Format 2 (TikTok/Tokopedia: <i>Order ID, Seller SKU, Quantity, Tracking ID, Shipping Provider Name</i>). Resi sama otomatis digabung.</p>
+            </div>
+          </div>
+          <input type="file" id="fileExcelLibur" accept=".xlsx,.xls,.csv" multiple onchange="parseExcelLibur(event)" class="w-full border border-indigo-200 rounded-xl p-2.5 text-xs bg-white" />
+        </div>
+
+        <div class="border border-slate-200 rounded-xl p-3.5 bg-slate-50/60 space-y-3">
+          <div class="flex flex-wrap justify-between items-center gap-2">
+            <div>
+              <h4 class="font-bold text-slate-800 text-xs">Opsi B — Input / Paste Langsung ala Spreadsheet</h4>
+              <p class="text-[11px] text-slate-500">Klik tombol di samping untuk menampilkan grid spreadsheet, paste sebagian data dari Excel, lalu isi kolom sisanya.</p>
+            </div>
+            <button type="button" id="btnToggleLiburGrid" onclick="toggleLiburSpreadsheetGrid()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-3.5 py-2 rounded-xl text-xs shadow-sm transition flex items-center gap-1.5">
+              <span>&#128202; Paste dari Spreadsheet</span>
+            </button>
+          </div>
+
+          <div id="liburSpreadsheetWrapper" class="hidden space-y-2.5 pt-2 border-t border-slate-200">
+            <div class="flex flex-wrap justify-between items-center gap-2 bg-white p-2 rounded-xl border border-slate-200">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button type="button" onclick="addLiburGridRows(5)" class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold px-2.5 py-1 rounded-lg text-[11px]">+ 5 Baris</button>
+                <button type="button" onclick="fillEmptyNoOrderInGrid('RESI')" class="bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold px-2.5 py-1 rounded-lg text-[11px]" title="Isi No. Pesanan yang kosong dengan No. Resi">Isi No. Pesanan = Resi</button>
+                <button type="button" onclick="fillEmptyNoOrderInGrid('DASH')" class="bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold px-2.5 py-1 rounded-lg text-[11px]" title="Isi No. Pesanan yang kosong dengan tanda -">Isi No. Pesanan = "-"</button>
+                <button type="button" onclick="clearLiburGridRows()" class="text-rose-600 hover:underline font-semibold px-2 py-1 text-[11px]">Bersihkan Grid</button>
+              </div>
+              <button type="button" onclick="submitLiburGridToQueue()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-4 py-1.5 rounded-xl text-xs shadow-sm">
+                Kirim Grid ke Antrean &rarr;
+              </button>
+            </div>
+
+            <div class="overflow-x-auto max-h-80 border border-slate-300 rounded-xl bg-white shadow-inner">
+              <table class="w-full border-collapse text-xs">
+                <thead class="bg-emerald-600 text-white sticky top-0 z-10 text-[11px]">
+                  <tr>
+                    <th class="border border-emerald-700 py-1.5 px-1 text-center w-8">#</th>
+                    <th class="border border-emerald-700 py-1.5 px-2 text-left">No. Pesanan <span class="text-emerald-200 font-normal">(Wajib / "-")</span></th>
+                    <th class="border border-emerald-700 py-1.5 px-2 text-left">No. Resi</th>
+                    <th class="border border-emerald-700 py-1.5 px-2 text-left">SKU</th>
+                    <th class="border border-emerald-700 py-1.5 px-1 text-center w-14">Qty</th>
+                    <th class="border border-emerald-700 py-1.5 px-2 text-left">Ekspedisi</th>
+                    <th class="border border-emerald-700 py-1.5 px-1 text-center w-8"></th>
+                  </tr>
+                </thead>
+                <tbody id="liburGridBody"></tbody>
+              </table>
+            </div>
+            <p class="text-[10px] text-slate-500">Tips: Klik sel mana saja (misal kolom <b>No. Resi</b> atau <b>No. Pesanan</b>), lalu tekan <b>Ctrl+V / Tempel</b> dari Excel/Sheets. Kolom otomatis terisi ke bawah &amp; ke samping.</p>
+          </div>
+        </div>
+
+        <div id="liburStatusText" class="text-[11px] font-semibold text-indigo-700"></div>
+      </div>
+
+      <!-- ANTREAN PREVIEW SEBELUM SIMPAN KE MASTER ORDERS -->
+      <div id="previewParseSection" class="hidden pt-3 border-t space-y-3">
+        <div class="flex flex-wrap justify-between items-start gap-2">
+          <div class="space-y-1.5">
+            <div class="flex items-center gap-2">
+              <h4 class="font-bold text-slate-800 text-xs">Antrean Siap Simpan (<span id="parsedCount">0</span> Resi)</h4>
+              <button type="button" onclick="clearParsedQueue()" class="text-[11px] text-rose-600 hover:underline font-semibold">Kosongkan Antrean</button>
+            </div>
+            <div id="unknownWarningBox" class="hidden bg-amber-50 border border-amber-300 rounded-xl p-2.5 space-y-1.5">
+              <p class="text-[11px] text-amber-800 font-semibold">Ada <span id="unknownUniqueCount" class="font-extrabold underline">0</span> kode belum ada di kamus.</p>
+              <button type="button" onclick="openBatchDefineModal()" class="bg-amber-500 hover:bg-amber-600 text-white font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm">
+                &#9889; Isi Semua Kode Baru Sekaligus (<span id="btnUnknownCount">0</span>)
+              </button>
+            </div>
+          </div>
+          <button type="button" id="btnSaveParsedOrders" onclick="saveParsedToSheets()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2.5 rounded-xl text-xs shadow">
+            Simpan ke Master Orders
+          </button>
+        </div>
+
+        <div class="overflow-x-auto max-h-80 border rounded-xl">
+          <table class="w-full text-left text-[11px]">
+            <thead class="bg-slate-100 text-slate-600 font-bold">
+              <tr>
+                <th class="p-2">Resi &amp; Order</th>
+                <th class="p-2">Ekspedisi</th>
+                <th class="p-2">SKU Mentah &amp; Qty</th>
+                <th class="p-2">Hasil Kamus</th>
+                <th class="p-2">Kloter/PT</th>
+              </tr>
+            </thead>
+            <tbody id="previewParseBody" class="divide-y"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 4: LAPORAN PRODUK KELUAR & LAPORAN EKSPEDISI -->
+  <div id="secLaporan" class="hidden max-w-7xl mx-auto px-3 mt-4 space-y-4">
+    <div class="bg-white rounded-2xl px-4 py-3 shadow-sm border border-slate-200 flex flex-wrap justify-between items-center gap-3">
+      <div class="flex items-center gap-2">
+        <span class="text-xs font-bold text-slate-700">Tanggal Laporan:</span>
+        <input type="date" id="laporanDateInput" onchange="renderLaporanSection()" class="border border-slate-300 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 bg-slate-50" />
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" onclick="loadDashboard()" class="text-xs bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 rounded-xl font-bold shadow-sm transition">
+          &#8635; Refresh Data
+        </button>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+      <!-- KARTU KIRI: LAPORAN PRODUK KELUAR (SKU FISIK MURNI & TERPISAH PT/CV) -->
+      <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+        <div class="flex flex-wrap justify-between items-start gap-2">
+          <div>
+            <h2 class="font-extrabold text-emerald-700 text-base">Laporan Produk Keluar (SKU Fisik Murni)</h2>
+            <p class="text-xs text-slate-500 mt-0.5">Dipisah per PT/CV jika terisi, atau Global jika PT/CV kosong semua.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="filterLaporanPtCv" onchange="renderLaporanSection()" class="border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-bold bg-slate-50 text-slate-800">
+              <option value="">Semua PT/CV</option>
+            </select>
+            <button type="button" id="btnToggleLaporanProdukDetail" onclick="toggleLaporanProdukDetail()" class="bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold px-3 py-1.5 rounded-xl transition">
+              Tampilkan Keterangan
+            </button>
+            <button type="button" onclick="copyLaporanProdukExcel()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-3 py-1.5 rounded-xl shadow-sm transition flex items-center gap-1.5">
+              <span>&#128203; Copy Excel</span>
+            </button>
+            <button type="button" onclick="copyLaporanProdukWa()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl shadow-sm transition flex items-center gap-1.5">
+              <span>&#128203; Copy WA</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-slate-100 text-slate-600 font-bold border-b border-slate-200">
+              <tr>
+                <th class="py-2.5 px-3 w-10">No</th>
+                <th class="py-2.5 px-3">SKU Murni</th>
+                <th class="py-2.5 px-3">PT / CV</th>
+                <th class="py-2.5 px-3 text-right">Target Inputan</th>
+                <th class="py-2.5 px-3 text-right">Aktual Keluar</th>
+                <th class="py-2.5 px-3 text-right">Selisih</th>
+                <th class="col-laporan-produk-detail hidden py-2.5 px-3 text-left">Asal Angka</th>
+              </tr>
+            </thead>
+            <tbody id="laporanProdukTableBody" class="divide-y divide-slate-200"></tbody>
+            <tfoot id="laporanProdukTableFoot" class="bg-slate-50 border-t-2 border-slate-200 font-extrabold">
+              <tr>
+                <td colspan="3" class="py-3 px-3 text-emerald-700 tracking-wide">TOTAL KESELURUHAN</td>
+                <td id="footTargetPcs" class="py-3 px-3 text-right font-mono text-emerald-700">0 pcs</td>
+                <td id="footAktualPcs" class="py-3 px-3 text-right font-mono text-emerald-700">0 pcs</td>
+                <td id="footSelisihPcs" class="py-3 px-3 text-right font-mono text-slate-700">0</td>
+                <td class="col-laporan-produk-detail hidden py-3 px-3"></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        <div id="laporanProdukNoteBox" class="hidden rounded-xl bg-amber-50 border border-amber-300 p-3 text-xs text-amber-950 space-y-1"></div>
+      </div>
+
+      <!-- KARTU KANAN: LAPORAN EKSPEDISI (PER INDUK KURIR & ALAMAT) -->
+      <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+        <div class="flex flex-wrap justify-between items-start gap-2">
+          <div>
+            <h2 class="font-extrabold text-sky-700 text-base">Laporan Ekspedisi (Per Induk Kurir &amp; Alamat)</h2>
+            <p class="text-xs text-slate-500 mt-0.5">Gabungan layanan per induk kurir.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="filterLaporanEkspedisi" onchange="renderLaporanSection()" class="border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-bold bg-slate-50 text-slate-800">
+              <option value="">Semua Ekspedisi</option>
+            </select>
+            <button type="button" id="btnToggleLaporanEkspedisiDetail" onclick="toggleLaporanEkspedisiDetail()" class="bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold px-3 py-1.5 rounded-xl transition">
+              Tampilkan Keterangan
+            </button>
+            <button type="button" onclick="openWaPickupReportModal()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold px-3 py-1.5 rounded-xl shadow-sm transition flex items-center gap-1.5">
+              <span>&#128242; Copy WA Pick Up</span>
+            </button>
+            <button type="button" onclick="openGabunganEkspedisiModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl shadow-sm transition">
+              &#9881; Gabungan Ekspedisi
+            </button>
+            <button type="button" onclick="printLaporanEkspedisiPdfA5Mode('gabungan')" class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl shadow-sm transition">
+              &#128424; PDF A5 (Gabungan)
+            </button>
+            <button type="button" onclick="printLaporanEkspedisiPdfA5Mode('mentah')" class="bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold px-3 py-1.5 rounded-xl shadow-sm transition">
+              &#128424; PDF A5 (Mentah)
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-slate-100 text-slate-600 font-bold border-b border-slate-200">
+              <tr>
+                <th class="py-2.5 px-3">Induk Ekspedisi</th>
+                <th class="py-2.5 px-3 text-right">Target Resi</th>
+                <th class="py-2.5 px-3 text-right">Ter-scan Valid</th>
+                <th class="col-laporan-ekspedisi-detail hidden py-2.5 px-3 text-left">Keterangan</th>
+              </tr>
+            </thead>
+            <tbody id="laporanEkspedisiTableBody" class="divide-y divide-slate-200"></tbody>
+            <tfoot class="bg-slate-50 border-t-2 border-slate-200 font-extrabold">
+              <tr>
+                <td class="py-3 px-3 text-sky-800 tracking-wide">TOTAL RESI KELUAR</td>
+                <td id="footTargetResi" class="py-3 px-3 text-right font-mono text-slate-800">0</td>
+                <td id="footValidResi" class="py-3 px-3 text-right font-mono text-emerald-700">0</td>
+                <td class="col-laporan-ekspedisi-detail hidden py-3 px-3"></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        <div id="laporanEkspedisiNoteBox" class="hidden rounded-xl bg-amber-50 border border-amber-300 p-3 text-xs text-amber-950 space-y-1"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 5: KAMUS SKU & KONFIGURASI PRODUK PT/CV -->
+  <div id="secKamus" class="hidden max-w-5xl mx-auto px-3 mt-4 space-y-4">
+    <div class="bg-white rounded-2xl p-5 shadow-sm space-y-3 border border-indigo-200">
+      <div class="flex flex-wrap justify-between items-center gap-2 border-b pb-2">
+        <div>
+          <h3 class="font-bold text-slate-800 text-sm">1. Daftar PT/CV &amp; Produk Terkait (Fleksibel / Bisa Diupdate)</h3>
+          <p class="text-[11px] text-slate-500">Jika ada produk baru masuk ke PT/CV tertentu (misal tambah <b>KATZ</b> ke <b>NWA</b>), klik <b>Edit Produk</b> lalu simpan.</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-2 bg-slate-50 p-3 rounded-xl border">
+        <input type="text" id="ptcvKodeInput" placeholder="Kode (mis: NWA)" class="border rounded-xl px-3 py-2 text-xs uppercase font-bold bg-white" />
+        <input type="text" id="ptcvNamaInput" placeholder="Nama PT/CV (mis: PT NIAGA...)" class="border rounded-xl px-3 py-2 text-xs uppercase bg-white" />
+        <input type="text" id="ptcvProdukInput" placeholder="Produk (pisah koma: XYZ, KATZ)" class="border rounded-xl px-3 py-2 text-xs uppercase font-mono bg-white" />
+        <button type="button" onclick="savePtCvMapping()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 rounded-xl text-xs">+ Simpan / Update PT/CV</button>
+      </div>
+
+      <div class="overflow-x-auto border rounded-xl">
+        <table class="w-full text-xs text-left">
+          <thead class="bg-indigo-50 text-indigo-950">
+            <tr>
+              <th class="p-2.5">Kode</th>
+              <th class="p-2.5">Nama Perusahaan</th>
+              <th class="p-2.5">Jenis Produk</th>
+              <th class="p-2.5 text-right">Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="tablePtCvBody" class="divide-y"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-2xl p-5 shadow-sm space-y-3">
+      <h3 class="font-bold text-slate-800 text-sm">2. Kamus Terjemahan SKU Mentah &rarr; Maksudnya</h3>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
+        <input type="text" id="aliasMentah" placeholder="SKU Mentah (mis: XYZ-002)" class="border rounded-xl px-3 py-2 text-xs uppercase font-mono" />
+        <input type="text" id="aliasHasil" placeholder="Maksudnya (mis: XYZO)" class="border rounded-xl px-3 py-2 text-xs uppercase font-bold" />
+        <button type="button" id="btnAddAlias" onclick="addSkuAlias()" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 rounded-xl text-xs">+ Simpan ke Kamus</button>
+      </div>
+      <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 mt-2 space-y-2">
+        <div class="flex justify-between items-center">
+          <span class="text-xs font-bold text-slate-700">Upload Bulk Kamus via Excel (2 Kolom)</span>
+          <button type="button" onclick="downloadTemplateKamus()" class="text-[11px] text-blue-600 font-semibold underline">Download Contoh Excel</button>
+        </div>
+        <input type="file" id="fileBulkAlias" accept=".xlsx,.xls,.csv" onchange="handleBulkUploadAlias(event)" class="w-full border rounded-lg p-1.5 text-xs bg-white" />
+      </div>
+      <input type="text" id="searchAliasInput" oninput="renderKamusTables()" placeholder="Cari SKU mentah atau maksudnya..." class="w-full border rounded-xl px-3 py-2 text-xs mt-2" />
+      <div class="max-h-60 overflow-y-auto border rounded-xl">
+        <table class="w-full text-xs text-left">
+          <thead class="bg-slate-100 sticky top-0">
+            <tr><th class="p-2">SKU Mentah</th><th class="p-2">Maksudnya</th><th class="p-2 text-right">Aksi</th></tr>
+          </thead>
+          <tbody id="tableAliasBody" class="divide-y"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-2xl p-5 shadow-sm space-y-3">
+      <h3 class="font-bold text-slate-800 text-sm">3. Daftar SKU Utama Gudang</h3>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-2 items-center">
+        <input type="text" id="utamaKode" placeholder="Kode SKU Utama (mis: XYZO)" class="border rounded-xl px-3 py-2 text-xs uppercase" />
+        <label class="flex items-center gap-2 text-xs font-semibold text-slate-700 px-2">
+          <input type="checkbox" id="utamaFast" checked /> Fast Moving Scanner
+        </label>
+        <button type="button" id="btnAddUtama" onclick="addSkuUtama()" class="bg-emerald-600 text-white font-bold py-2 rounded-xl text-xs">+ Tambah SKU Utama</button>
+      </div>
+      <div class="max-h-52 overflow-y-auto border rounded-xl mt-2">
+        <table class="w-full text-xs text-left">
+          <thead class="bg-slate-100 sticky top-0">
+            <tr><th class="p-2">Kode SKU</th><th class="p-2">Fast Moving</th><th class="p-2 text-right">Aksi</th></tr>
+          </thead>
+          <tbody id="tableUtamaBody" class="divide-y"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL LAPORAN PICK UP WHATSAPP (FORMAT WAREHOUSE NASHIR DEPOK)        -->
+  <!-- ===================================================================== -->
+  <div id="waPickupReportModal" class="hidden fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-3xl w-full max-w-lg max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-200">
+      <div class="bg-gradient-to-r from-emerald-700 to-teal-700 text-white px-5 py-4 flex justify-between items-center">
+        <div>
+          <h3 class="font-black text-base flex items-center gap-1.5">
+            <span>&#128242;</span>
+            <span>Format Laporan Pick Up WhatsApp</span>
+          </h3>
+          <p class="text-[11px] text-emerald-100 mt-0.5">Otomatis menggabungkan Instan/Sameday &amp; kurir marketplace (J&amp;T, Anteraja, SPX, ID Express, GOTO, dll.)</p>
+        </div>
+        <button type="button" onclick="closeWaPickupReportModal()" class="text-white/80 hover:text-white text-2xl font-bold leading-none">&times;</button>
+      </div>
+
+      <div class="p-4 sm:p-5 overflow-y-auto space-y-3.5 flex-1">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Filter PT / CV</label>
+            <select id="waPickupPtFilter" onchange="refreshWaPickupPreview()" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-extrabold bg-slate-50 text-slate-900">
+              <option value="ALL">Semua PT / CV (Gabungan)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Sumber Hitungan AWB</label>
+            <select id="waPickupSourceMode" onchange="refreshWaPickupPreview()" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-extrabold bg-slate-50 text-slate-900">
+              <option value="SCAN_KLOP">Hasil Scan Keluar (Valid &amp; Titipan)</option>
+              <option value="ALL_ORDER">Semua Target Inputan Order</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <div class="flex justify-between items-center mb-1">
+            <span class="text-[11px] font-bold text-slate-600">Pratinjau Teks Siap Kirim (Bisa Diedit Manual)</span>
+            <span id="waPickupTotalBadge" class="text-[10px] font-black bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">TOTAL AWB: 0</span>
+          </div>
+          <textarea id="waPickupPreviewTextarea" rows="16" class="w-full border-2 border-slate-300 focus:border-emerald-500 rounded-2xl p-3.5 text-xs font-mono leading-relaxed bg-slate-900 text-emerald-300 shadow-inner"></textarea>
+        </div>
+      </div>
+
+      <div class="border-t bg-slate-50 px-5 py-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <button type="button" onclick="copyWaPickupReportText()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-3 rounded-2xl text-xs shadow-md flex items-center justify-center gap-1.5 transition">
+          <span>&#128203;</span>
+          <span>Salin Teks Laporan</span>
+        </button>
+        <button type="button" onclick="shareWaPickupReportDirect()" class="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-3 rounded-2xl text-xs flex items-center justify-center gap-1.5 transition">
+          <span>&#128172;</span>
+          <span>Buka &amp; Kirim ke WhatsApp</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODALS -->
+  <div id="quickDefineModal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl w-full max-w-sm p-5 shadow-xl space-y-4">
+      <h3 class="font-bold text-slate-800 text-base">Definisikan Kode ke Kamus SKU</h3>
+      <input type="text" id="modalRawSku" class="w-full border bg-slate-50 rounded-xl px-3 py-2 text-sm font-mono font-bold uppercase" />
+      <input type="text" id="modalMappedSku" placeholder="Maksudnya..." class="w-full border-2 border-blue-400 rounded-xl px-3 py-2 text-sm uppercase font-bold" />
+      <div class="flex gap-2">
+        <button type="button" onclick="closeQuickDefineModal()" class="w-1/2 bg-slate-200 text-slate-700 font-semibold py-2.5 rounded-xl text-xs">Batal</button>
+        <button type="button" id="btnSaveQuickDefine" onclick="saveQuickDefineSku()" class="w-1/2 bg-blue-600 text-white font-bold py-2.5 rounded-xl text-xs">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="batchDefineModal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl w-full max-w-lg p-5 shadow-xl flex flex-col max-h-[85vh]">
+      <h3 class="font-bold text-slate-800 text-base pb-3 border-b">Lengkapi Semua Kode Baru</h3>
+      <div id="batchDefineListContainer" class="my-3 overflow-y-auto space-y-2.5 pr-1 flex-1"></div>
+      <div class="flex gap-2 pt-3 border-t">
+        <button type="button" onclick="closeBatchDefineModal()" class="w-1/3 bg-slate-200 text-slate-700 font-semibold py-2.5 rounded-xl text-xs">Batal</button>
+        <button type="button" id="btnSaveBatchDefine" onclick="saveBatchDefineSkus()" class="w-2/3 bg-blue-600 text-white font-bold py-2.5 rounded-xl text-xs">Simpan Semua</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="titipanBesokModal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl w-full max-w-lg p-5 shadow-xl flex flex-col max-h-[85vh]">
+      <div class="border-b pb-3 flex justify-between items-start gap-2">
+        <div>
+          <h3 class="font-bold text-slate-800 text-base">Pilih Resi Titipan Besok</h3>
+          <p class="text-[11px] text-slate-500 mt-0.5">Menampilkan hasil scan yang belum ada inputannya. Resi terpilih tetap dihitung keluar hari ini, namun besok tidak dihitung ulang dan diberi tanda tanggal kemarin.</p>
+        </div>
+        <button type="button" onclick="toggleSelectAllTitipan()" class="text-[11px] bg-slate-100 hover:bg-slate-200 font-bold px-2.5 py-1 rounded-lg shrink-0">Pilih Semua</button>
+      </div>
+      <div id="titipanCandidatesList" class="my-3 overflow-y-auto space-y-2 flex-1 pr-1"></div>
+      <div class="flex gap-2 pt-3 border-t">
+        <button type="button" onclick="closeTitipanBesokModal()" class="w-1/3 bg-slate-200 text-slate-700 font-semibold py-2.5 rounded-xl text-xs">Batal</button>
+        <button type="button" id="btnSaveTitipanBesok" onclick="submitTitipanBesok()" class="w-2/3 bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold py-2.5 rounded-xl text-xs shadow">
+          Tandai Sebagai Titipan Besok
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL EDIT INPUTAN ORDER -->
+  <div id="editOrderModal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl w-full max-w-sm p-5 shadow-xl space-y-3">
+      <h3 class="font-bold text-slate-800 text-base">Edit Data Inputan Order</h3>
+      <input type="hidden" id="editOldResi" />
+      <div>
+        <label class="text-[11px] font-bold text-slate-600">Nomor Resi</label>
+        <input type="text" id="editResiInput" class="w-full border rounded-xl px-3 py-2 text-xs font-mono font-bold uppercase" />
+      </div>
+      <div>
+        <label class="text-[11px] font-bold text-slate-600">SKU Target</label>
+        <input type="text" id="editSkuInput" oninput="refreshEditOrderPtCvSuggestions()" class="w-full border rounded-xl px-3 py-2 text-xs font-mono font-bold uppercase" />
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-[10px] font-bold text-slate-600">Ekspedisi</label>
+          <input type="text" id="editExpInput" class="w-full border rounded-xl px-2.5 py-1.5 text-xs uppercase" />
+        </div>
+        <div>
+          <label class="text-[10px] font-bold text-slate-600">Kloter</label>
+          <input type="text" id="editKloterInput" class="w-full border rounded-xl px-2.5 py-1.5 text-xs" />
+        </div>
+      </div>
+      <div>
+        <div class="flex justify-between items-center mb-1">
+          <label class="text-[10px] font-bold text-slate-600">PT / CV (Bisa Kosong)</label>
+          <div id="editOrderPtQuickChips" class="flex flex-wrap gap-1"></div>
+        </div>
+        <select id="editPtCvInput" class="w-full border rounded-xl px-2.5 py-1.5 text-xs font-bold bg-white">
+          <option value="">-- Kosong --</option>
+        </select>
+      </div>
+      <label id="editClearInstanWrap" class="hidden flex items-center gap-2 text-xs font-semibold text-emerald-700 bg-emerald-50 p-2 rounded-xl border border-emerald-200">
+        <input type="checkbox" id="editClearInstanFlag" checked /> Tandai Sudah Dicek &amp; Sesuai
+      </label>
+      <div class="flex gap-2 pt-2">
+        <button type="button" onclick="closeEditOrderModal()" class="w-1/2 bg-slate-200 text-slate-700 font-semibold py-2 rounded-xl text-xs">Batal</button>
+        <button type="button" id="btnSaveEditOrder" onclick="saveEditOrderModal()" class="w-1/2 bg-blue-600 text-white font-bold py-2 rounded-xl text-xs">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL EDIT HASIL SCAN -->
+  <div id="editScanModal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl w-full max-w-sm p-5 shadow-xl space-y-3">
+      <div>
+        <h3 class="font-bold text-slate-800 text-base">Edit Data Hasil Scan</h3>
+        <p class="text-[11px] text-slate-500">Otomatis cek ulang &amp; sinkron PT/CV setelah disimpan.</p>
+      </div>
+      <input type="hidden" id="editScanId" />
+      <input type="hidden" id="editScanOldResi" />
+      <input type="hidden" id="editScanTargetExpRef" />
+      <div>
+        <label class="text-[11px] font-bold text-slate-600">Nomor Resi</label>
+        <input type="text" id="editScanResiInput" class="w-full border rounded-xl px-3 py-2 text-xs font-mono font-bold uppercase" />
+      </div>
+      <div>
+        <label class="text-[11px] font-bold text-slate-600">SKU Hasil Scan</label>
+        <input type="text" id="editScanSkuInput" oninput="refreshEditScanPtCvSuggestions()" class="w-full border rounded-xl px-3 py-2 text-xs font-mono font-bold uppercase" />
+      </div>
+      <div>
+        <div class="flex justify-between items-center mb-1">
+          <label class="text-[11px] font-bold text-slate-600">Ekspedisi Scan</label>
+          <button type="button" id="btnSyncScanExp" onclick="syncScanExpWithOrder()" class="hidden text-[10px] bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold px-2 py-0.5 rounded">
+            Samakan dengan Order (<span id="lblOrderExpTarget"></span>)
+          </button>
+        </div>
+        <input type="text" id="editScanExpInput" class="w-full border rounded-xl px-3 py-2 text-xs uppercase font-bold" />
+      </div>
+      <div>
+        <div class="flex justify-between items-center mb-1">
+          <label class="text-[11px] font-bold text-slate-600">PT / CV (Bisa Kosong)</label>
+          <div id="editScanPtQuickChips" class="flex flex-wrap gap-1"></div>
+        </div>
+        <select id="editScanPtCvInput" class="w-full border rounded-xl px-2.5 py-1.5 text-xs font-bold bg-white">
+          <option value="">-- Kosong --</option>
+        </select>
+      </div>
+      <div class="flex gap-2 pt-2">
+        <button type="button" onclick="closeEditScanModal()" class="w-1/2 bg-slate-200 text-slate-700 font-semibold py-2 rounded-xl text-xs">Batal</button>
+        <button type="button" id="btnSaveEditScan" onclick="saveEditScanModal()" class="w-1/2 bg-blue-600 text-white font-bold py-2 rounded-xl text-xs">Simpan &amp; Cek Ulang</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL BATCH EDIT SALAH EKSPEDISI (FILTER PIC + 2 OPSI) -->
+  <div id="batchEditExpModal" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-amber-300">
+      <!-- Header -->
+      <div class="bg-amber-400 text-slate-950 px-5 py-3.5 flex justify-between items-center">
+        <div>
+          <h3 class="font-black text-sm sm:text-base">&#9998; Batch Edit Salah Ekspedisi</h3>
+          <p class="text-[11px] text-slate-800">Filter berdasarkan PIC scanner, centang resi, lalu perbaiki sekaligus dalam 1 klik.</p>
+        </div>
+        <button type="button" onclick="closeBatchEditExpModal()" class="text-slate-900 hover:text-black text-2xl font-bold leading-none">&times;</button>
+      </div>
+
+      <!-- Filter PIC & Aksi Centang -->
+      <div class="px-4 sm:px-5 pt-3.5 pb-2.5 border-b bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <label for="batchExpPicFilter" class="text-[11px] font-bold text-slate-700">Filter PIC Scan:</label>
+          <select id="batchExpPicFilter" onchange="renderBatchExpCandidates()" class="border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-bold bg-white text-slate-900">
+            <option value="">Semua PIC</option>
+          </select>
+          <span id="batchExpMatchCount" class="text-[10px] font-extrabold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full">0 resi</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button type="button" onclick="toggleAllBatchExpChecks(true)" class="text-[10px] bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold px-2.5 py-1 rounded-lg">Pilih Semua</button>
+          <button type="button" onclick="toggleAllBatchExpChecks(false)" class="text-[10px] bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold px-2.5 py-1 rounded-lg">Nol</button>
+        </div>
+      </div>
+
+      <!-- Daftar Resi Beda Ekspedisi -->
+      <div id="batchExpListContainer" class="p-4 sm:px-5 overflow-y-auto space-y-1.5 flex-1 max-h-72"></div>
+
+      <!-- 2 Opsi Eksekusi -->
+      <div class="border-t bg-slate-50 px-4 sm:px-5 py-3.5 space-y-2.5">
+        <div class="flex flex-col sm:flex-row gap-2">
+          <button type="button" id="btnBatchExpMatchOrder" onclick="executeBatchEditExp('MATCH_ORDER')" class="w-full sm:w-auto flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-2.5 px-3 rounded-xl text-xs shadow-sm transition">
+            &#10003; Opsi 1: Samakan Semua dgn Order
+          </button>
+        </div>
+
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <input type="text" id="batchExpCustomInput" placeholder="Opsi 2: Ketik ekspedisi baru (mis: J&amp;T, SPX, ANTERAJA)..." class="flex-1 border-2 border-indigo-300 focus:border-indigo-600 rounded-xl px-3 py-2 text-xs font-extrabold uppercase bg-white focus:outline-none" />
+          <button type="button" id="btnBatchExpCustom" onclick="executeBatchEditExp('CUSTOM')" class="bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold py-2.5 px-4 rounded-xl text-xs shadow-sm transition shrink-0">
+            Terapkan ke Centang
+          </button>
+        </div>
+
+        <button type="button" onclick="closeBatchEditExpModal()" class="w-full bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-2 rounded-xl text-xs">
+          Batal / Tutup
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL PILIH RESI SELISIH DARI CROSSCHECK PIVOT -->
+  <div id="crosscheckDrillModal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl w-full max-w-md p-5 shadow-xl flex flex-col max-h-[85vh]">
+      <div class="border-b pb-3">
+        <h3 id="drillModalTitle" class="font-bold text-slate-800 text-sm">Detail Resi Penyebab Selisih</h3>
+        <p id="drillModalSubtitle" class="text-[11px] text-slate-500 mt-0.5"></p>
+      </div>
+      <div id="drillModalList" class="my-3 overflow-y-auto space-y-2 flex-1 pr-1"></div>
+      <button type="button" onclick="closeCrosscheckDrillModal()" class="w-full bg-slate-200 text-slate-700 font-bold py-2 rounded-xl text-xs">Tutup</button>
+    </div>
+  </div>
+
+  <!-- MODAL HAPUS DATA -->
+  <div id="deleteOptionsModal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl w-full max-w-sm p-5 shadow-xl space-y-3">
+      <div>
+        <h3 class="font-bold text-slate-800 text-base">Pilih Target Penghapusan</h3>
+        <p class="text-[11px] text-slate-500 mt-0.5">Terpilih <b id="deleteTargetCount">0</b> resi (<span id="deletePreviewResi" class="font-mono"></span>).</p>
+      </div>
+      <div class="space-y-2">
+        <button type="button" onclick="executeDeleteRecords('PARSE_ONLY')" class="w-full text-left bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-xl p-3">
+          <div class="text-xs font-bold text-amber-900">1. Hapus Hanya Hasil Parse / Inputan</div>
+        </button>
+        <button type="button" onclick="executeDeleteRecords('SCAN_ONLY')" class="w-full text-left bg-sky-50 hover:bg-sky-100 border border-sky-300 rounded-xl p-3">
+          <div class="text-xs font-bold text-sky-900">2. Hapus Hanya Hasil Scan</div>
+        </button>
+        <button type="button" onclick="executeDeleteRecords('BOTH')" class="w-full text-left bg-rose-50 hover:bg-rose-100 border border-rose-300 rounded-xl p-3">
+          <div class="text-xs font-bold text-rose-900">3. Hapus Keduanya (Parse + Scan)</div>
+        </button>
+      </div>
+      <button type="button" onclick="closeDeleteOptionsModal()" class="w-full bg-slate-200 text-slate-700 font-semibold py-2 rounded-xl text-xs">Batal</button>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL TUTUP BUKU HARIAN & PILIH ITEM BESOK (TITIPAN VS PDF BESOK)     -->
+  <!-- ===================================================================== -->
+  <div id="tutupBukuModal" class="hidden fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-3xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+      <!-- Header Modal -->
+      <div class="bg-gradient-to-r from-slate-900 to-indigo-900 text-white px-5 py-4 flex justify-between items-center">
+        <div>
+          <h3 class="font-black text-base sm:text-lg">&#128218; Tutup Buku &amp; Reset Harian</h3>
+          <p class="text-[11px] text-indigo-200">Download rekap Excel multi-sheet, tentukan resi untuk besok, lalu bersihkan data hari ini.</p>
+        </div>
+        <button type="button" onclick="closeTutupBukuModal()" class="text-white/80 hover:text-white text-2xl font-bold leading-none">&times;</button>
+      </div>
+      
+      <!-- Body Scrollable -->
+      <div class="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1">
+        <!-- Ringkasan Cepat -->
+        <div class="grid grid-cols-3 gap-2 text-center">
+          <div class="bg-slate-100 rounded-2xl p-2.5">
+            <div class="text-[10px] font-bold text-slate-500 uppercase">Total Inputan</div>
+            <div id="tbSummaryOrderCount" class="text-base sm:text-lg font-black text-slate-900 font-mono">0</div>
+          </div>
+          <div class="bg-slate-100 rounded-2xl p-2.5">
+            <div class="text-[10px] font-bold text-slate-500 uppercase">Total Scan</div>
+            <div id="tbSummaryScanCount" class="text-base sm:text-lg font-black text-slate-900 font-mono">0</div>
+          </div>
+          <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-2.5">
+            <div class="text-[10px] font-bold text-emerald-700 uppercase">Klop Hari Ini</div>
+            <div id="tbSummaryKlopCount" class="text-base sm:text-lg font-black text-emerald-800 font-mono">0</div>
+          </div>
+        </div>
+        
+        <!-- 2 Kolom Pilihan Carry-Over -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          <!-- Kiri: Titipan (Barang Keluar Hari Ini, PDF Besok) -->
+          <div class="border-2 border-amber-300 rounded-2xl p-3 bg-amber-50/30 flex flex-col">
+            <div class="flex justify-between items-start gap-2 mb-2">
+              <div>
+                <h4 class="font-extrabold text-xs sm:text-sm text-amber-950">1. Titipan (Belum Ada Inputan PDF)</h4>
+                <p class="text-[10px] text-amber-800 leading-snug">Centang jika <b>barang sudah keluar hari ini</b> &amp; PDF menyusul besok. <b>Stok berkurang hari ini.</b></p>
+              </div>
+              <div class="flex gap-1 shrink-0">
+                <button type="button" onclick="toggleAllCheckboxes('.tb-chk-titipan', true)" class="text-[10px] bg-amber-200 hover:bg-amber-300 text-amber-950 font-bold px-2 py-0.5 rounded">Semua</button>
+                <button type="button" onclick="toggleAllCheckboxes('.tb-chk-titipan', false)" class="text-[10px] bg-white border border-amber-300 text-amber-900 font-bold px-2 py-0.5 rounded">Nol</button>
+              </div>
+            </div>
+            <div id="tbTitipanListBox" class="max-h-48 overflow-y-auto space-y-1.5 pr-1"></div>
+          </div>
+          
+          <!-- Kanan: PDF Resi Besok (Inputan Sudah Masuk, Barang Belum Keluar) -->
+          <div class="border-2 border-indigo-300 rounded-2xl p-3 bg-indigo-50/30 flex flex-col">
+            <div class="flex justify-between items-start gap-2 mb-2">
+              <div>
+                <h4 class="font-extrabold text-xs sm:text-sm text-indigo-950">2. Resi PDF untuk Besok (Belum Terscan)</h4>
+                <p class="text-[10px] text-indigo-800 leading-snug">Centang jika paket dikirim besok. <b>Stok tidak dikeluarkan hari ini</b> &amp; resi disimpan untuk besok.</p>
+              </div>
+              <div class="flex gap-1 shrink-0">
+                <button type="button" onclick="toggleAllCheckboxes('.tb-chk-pdf-besok', true)" class="text-[10px] bg-indigo-200 hover:bg-indigo-300 text-indigo-950 font-bold px-2 py-0.5 rounded">Semua</button>
+                <button type="button" onclick="toggleAllCheckboxes('.tb-chk-pdf-besok', false)" class="text-[10px] bg-white border border-indigo-300 text-indigo-900 font-bold px-2 py-0.5 rounded">Nol</button>
+              </div>
+            </div>
+            <div id="tbPdfBesokListBox" class="max-h-48 overflow-y-auto space-y-1.5 pr-1"></div>
+          </div>
+        </div>
+        
+        <div id="tbLiveImpactCounter" class="bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-[11px] text-slate-700 text-center"></div>
+        <p class="text-[10px] text-slate-400 text-center">Catatan: Reset Harian hanya menghapus data inputan (ANA, Instan, Kilat) &amp; hasil scan. Master SKU, Kamus Alias, PT/CV, dan Akun User tetap aman.</p>
+      </div>
+      
+      <!-- Footer Tombol 2 Langkah -->
+      <div class="border-t bg-slate-50 px-5 py-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <button type="button" onclick="downloadTutupBukuExcel()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-3 rounded-2xl text-xs shadow-md flex items-center justify-center gap-2 transition">
+          <span>&#128229;</span>
+          <span>1. Download Excel Tutup Buku (5 Sheet)</span>
+        </button>
+        <button type="button" id="btnExecuteDailyReset" onclick="executeDailyResetFromModal()" class="w-full bg-slate-700 hover:bg-rose-600 text-white font-bold py-3 rounded-2xl text-xs transition">
+          2. Reset Harian (Disarankan Download Excel Dulu)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- POPUP BESAR PERINGATAN LUPA TUTUP BUKU SAAT BUKA APLIKASI PAGI HARI   -->
+  <!-- ===================================================================== -->
+  <div id="missedTutupBukuModal" class="hidden fixed inset-0 z-[60] bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl border-4 border-amber-400 text-center space-y-4">
+      <div class="w-14 h-14 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mx-auto text-3xl font-black">&#9888;</div>
+      <div>
+        <span class="bg-amber-100 text-amber-900 text-[10px] font-black px-2.5 py-1 rounded-full uppercase">Pengingat Tutup Buku • <span id="missedTbDateLabel">Kemarin</span></span>
+        <h3 class="text-lg font-extrabold text-slate-900 mt-2">Belum Tutup Buku Hari Sebelumnya!</h3>
+        <p id="missedTbDescText" class="text-xs text-slate-600 mt-1.5 leading-relaxed">Data transaksi kemarin belum dilakukan backup Excel. Apakah Anda ingin melakukan backup dulu atau langsung membersihkan sisa data untuk mulai hari ini?</p>
+      </div>
+      <div class="space-y-2 pt-2">
+        <button type="button" onclick="handleMissedBackupFirst()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-3.5 rounded-2xl text-xs sm:text-sm shadow-lg transition">
+          &#128229; Backup Excel &amp; Pilih Titipan Dulu
+        </button>
+        <button type="button" id="btnMissedCleanDirect" onclick="handleMissedCleanNow()" class="w-full bg-rose-600 hover:bg-rose-700 text-white font-extrabold py-3 rounded-2xl text-xs transition">
+          Langsung Bersihkan &amp; Mulai Fresh
+        </button>
+        <button type="button" onclick="dismissMissedTutupBukuPopup()" class="w-full text-[11px] font-bold text-slate-400 hover:text-slate-600 py-1">
+          Nanti Saja (Tutup Peringatan)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL IMPORT DATA SCAN (EXCEL / CSV -> SUPABASE)                      -->
+  <!-- ===================================================================== -->
+  <div id="importScanModal" class="hidden fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-3xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-200">
+      <!-- Header -->
+      <div class="bg-gradient-to-r from-indigo-700 to-blue-700 text-white px-5 py-3.5 flex justify-between items-center">
+        <div>
+          <h3 class="font-black text-sm sm:text-base flex items-center gap-1.5">
+            <span>&#128228;</span>
+            <span>Import Data Hasil Scan (Excel / CSV)</span>
+          </h3>
+          <p class="text-[11px] text-indigo-100 mt-0.5">Mendukung format kolom Supabase maupun file hasil Export Excel.</p>
+        </div>
+        <button type="button" onclick="closeImportScanModal()" class="text-white/80 hover:text-white text-2xl font-bold leading-none">&times;</button>
+      </div>
+
+      <!-- Body -->
+      <div class="p-4 sm:p-5 overflow-y-auto space-y-3.5 flex-1">
+        <!-- Konfigurasi Tabel & Template -->
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5">
+          <div class="flex items-center gap-2 text-xs">
+            <label for="importScanTableName" class="font-bold text-slate-700">Tabel Supabase:</label>
+            <input type="text" id="importScanTableName" value="Scan_Logs" class="border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-mono font-bold bg-white w-36" />
+          </div>
+          <button type="button" onclick="downloadImportScanTemplate()" class="bg-white hover:bg-slate-100 border border-indigo-300 text-indigo-700 font-bold px-3 py-1.5 rounded-lg text-[11px] shadow-xs">
+            &#128229; Download Template (.xlsx)
+          </button>
+        </div>
+
+        <!-- Upload File -->
+        <div>
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">1. Pilih File Excel / CSV Hasil Scan</label>
+          <input type="file" id="fileImportScanInput" accept=".xlsx,.xls,.csv" onchange="handleImportScanFile(event)" class="w-full border-2 border-dashed border-indigo-300 rounded-xl p-3 text-xs bg-indigo-50/40 cursor-pointer" />
+        </div>
+
+        <!-- Opsi Validasi & Duplikat -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <label class="flex items-start gap-2 border border-slate-200 rounded-xl p-2.5 text-[11px] cursor-pointer hover:bg-slate-50">
+            <input type="checkbox" id="chkImportRecalcStatus" checked onchange="reprocessImportScanPreview()" class="mt-0.5 accent-indigo-600" />
+            <span><b>Hitung ulang Status_Validasi</b> otomatis berdasarkan Master Orders saat ini.</span>
+          </label>
+          <label class="flex items-start gap-2 border border-slate-200 rounded-xl p-2.5 text-[11px] cursor-pointer hover:bg-slate-50">
+            <input type="checkbox" id="chkImportSkipDuplicate" checked onchange="reprocessImportScanPreview()" class="mt-0.5 accent-emerald-600" />
+            <span><b>Lewati duplikat</b> jika kombinasi Resi + SKU_Scan + Timestamp sudah ada di database.</span>
+          </label>
+        </div>
+
+        <!-- Ringkasan & Preview -->
+        <div id="importScanSummary" class="hidden bg-slate-100 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold flex flex-wrap justify-between gap-2">
+          <span>Terbaca: <b id="impCntTotal" class="font-mono text-slate-900">0</b> baris</span>
+          <span class="text-emerald-700">Siap Import: <b id="impCntReady" class="font-mono">0</b></span>
+          <span class="text-amber-700">Duplikat Dilewati: <b id="impCntSkip" class="font-mono">0</b></span>
+        </div>
+
+        <div id="importScanPreviewWrap" class="hidden max-h-60 overflow-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-[10px] text-left">
+            <thead class="bg-slate-100 text-slate-700 sticky top-0 font-bold">
+              <tr>
+                <th class="p-2">Resi</th>
+                <th class="p-2">SKU_Scan</th>
+                <th class="p-2">Ekspedisi_Scan</th>
+                <th class="p-2">Status_Validasi</th>
+                <th class="p-2">PT_CV</th>
+                <th class="p-2">PIC / Timestamp</th>
+                <th class="p-2">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="importScanPreviewBody" class="divide-y"></tbody>
+          </table>
+        </div>
+
+        <div id="importScanStatusMsg" class="text-xs font-semibold text-indigo-700"></div>
+      </div>
+
+      <!-- Footer -->
+      <div class="border-t bg-slate-50 px-5 py-3.5 flex flex-col sm:flex-row gap-2">
+        <button type="button" onclick="closeImportScanModal()" class="sm:w-1/3 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-2.5 rounded-xl text-xs">
+          Batal
+        </button>
+        <button type="button" id="btnExecuteImportScan" onclick="executeImportScanToSupabase()" disabled class="sm:w-2/3 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-extrabold py-2.5 rounded-xl text-xs shadow-md transition">
+          &#128228; Simpan ke Supabase
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL EXPORT EXCEL (HASIL INPUTAN & HASIL SCAN)                       -->
+  <!-- ===================================================================== -->
+  <div id="exportDataModal" class="hidden fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-200">
+      <!-- Header -->
+      <div class="bg-gradient-to-r from-emerald-700 to-teal-700 text-white px-5 py-3.5 flex justify-between items-center">
+        <div>
+          <h3 class="font-black text-sm sm:text-base flex items-center gap-1.5">
+            <span>&#128229;</span>
+            <span>Export Excel (Inputan &amp; Hasil Scan)</span>
+          </h3>
+          <p class="text-[11px] text-emerald-100 mt-0.5">Pilih jenis data dan cakupan (semua / sebagian) sebelum mengunduh file .xlsx.</p>
+        </div>
+        <button type="button" onclick="closeExportDataModal()" class="text-white/80 hover:text-white text-2xl font-bold leading-none">&times;</button>
+      </div>
+
+      <!-- Body -->
+      <div class="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1">
+        <!-- 1. Pilih Jenis Data -->
+        <div class="space-y-1.5">
+          <label class="block text-xs font-extrabold text-slate-700">1. Mau Export Data Apa?</label>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <label class="flex items-center gap-2 border-2 border-slate-200 rounded-xl p-2.5 cursor-pointer hover:bg-slate-50 has-[:checked]:border-emerald-600 has-[:checked]:bg-emerald-50">
+              <input type="radio" name="exportType" value="BOTH" checked onchange="renderExportPreviewList()" class="accent-emerald-600" />
+              <div>
+                <div class="text-xs font-extrabold text-slate-800">Keduanya</div>
+                <div class="text-[10px] text-slate-500">2 Sheet (Input + Scan)</div>
+              </div>
+            </label>
+            <label class="flex items-center gap-2 border-2 border-slate-200 rounded-xl p-2.5 cursor-pointer hover:bg-slate-50 has-[:checked]:border-emerald-600 has-[:checked]:bg-emerald-50">
+              <input type="radio" name="exportType" value="INPUT_ONLY" onchange="renderExportPreviewList()" class="accent-emerald-600" />
+              <div>
+                <div class="text-xs font-extrabold text-slate-800">Hasil Inputan</div>
+                <div class="text-[10px] text-slate-500">Master Orders saja</div>
+              </div>
+            </label>
+            <label class="flex items-center gap-2 border-2 border-slate-200 rounded-xl p-2.5 cursor-pointer hover:bg-slate-50 has-[:checked]:border-emerald-600 has-[:checked]:bg-emerald-50">
+              <input type="radio" name="exportType" value="SCAN_ONLY" onchange="renderExportPreviewList()" class="accent-emerald-600" />
+              <div>
+                <div class="text-xs font-extrabold text-slate-800">Hasil Scan</div>
+                <div class="text-[10px] text-slate-500">Log Scan saja</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- 2. Pilih Cakupan -->
+        <div class="space-y-1.5">
+          <label class="block text-xs font-extrabold text-slate-700">2. Cakupan Data</label>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <label class="flex items-center gap-2 border-2 border-slate-200 rounded-xl p-2.5 cursor-pointer hover:bg-slate-50 has-[:checked]:border-indigo-600 has-[:checked]:bg-indigo-50">
+              <input type="radio" name="exportScope" value="ALL" checked onchange="onExportScopeChange()" class="accent-indigo-600" />
+              <div>
+                <div class="text-xs font-extrabold text-slate-800">Semuanya</div>
+                <div class="text-[10px] text-slate-500">Seluruh data saat ini</div>
+              </div>
+            </label>
+            <label class="flex items-center gap-2 border-2 border-slate-200 rounded-xl p-2.5 cursor-pointer hover:bg-slate-50 has-[:checked]:border-indigo-600 has-[:checked]:bg-indigo-50">
+              <input type="radio" name="exportScope" value="FILTERED" onchange="onExportScopeChange()" class="accent-indigo-600" />
+              <div>
+                <div class="text-xs font-extrabold text-slate-800">Sesuai Filter</div>
+                <div class="text-[10px] text-slate-500">Ikuti filter Tab 1</div>
+              </div>
+            </label>
+            <label class="flex items-center gap-2 border-2 border-slate-200 rounded-xl p-2.5 cursor-pointer hover:bg-slate-50 has-[:checked]:border-indigo-600 has-[:checked]:bg-indigo-50">
+              <input type="radio" name="exportScope" value="MANUAL" onchange="onExportScopeChange()" class="accent-indigo-600" />
+              <div>
+                <div class="text-xs font-extrabold text-slate-800">Pilih Sebagian</div>
+                <div class="text-[10px] text-slate-500">Centang resi manual</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Ringkasan Jumlah -->
+        <div id="exportCountSummary" class="bg-slate-100 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 font-semibold flex flex-wrap justify-between gap-2">
+          <span>Inputan: <b id="expCntInput" class="font-mono text-slate-900">0</b> baris</span>
+          <span>Hasil Scan: <b id="expCntScan" class="font-mono text-slate-900">0</b> baris</span>
+        </div>
+
+        <!-- Panel Pilih Manual (Muncul saat pilih "Pilih Sebagian") -->
+        <div id="exportManualWrap" class="hidden border-2 border-indigo-200 bg-indigo-50/30 rounded-2xl p-3 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <input type="text" id="exportManualSearch" oninput="renderExportPreviewList()" placeholder="Cari No. Resi / SKU / Ekspedisi..." class="flex-1 min-w-[180px] border border-slate-300 rounded-xl px-3 py-1.5 text-xs bg-white" />
+            <div class="flex gap-1.5">
+              <button type="button" onclick="toggleAllExportManualChecks(true)" class="text-[10px] bg-indigo-200 hover:bg-indigo-300 text-indigo-950 font-bold px-2.5 py-1 rounded-lg">Pilih Semua</button>
+              <button type="button" onclick="toggleAllExportManualChecks(false)" class="text-[10px] bg-white border border-indigo-300 text-indigo-900 font-bold px-2.5 py-1 rounded-lg">Nol</button>
+            </div>
+          </div>
+          <div id="exportManualList" class="max-h-52 overflow-y-auto space-y-1 pr-1 bg-white border border-slate-200 rounded-xl p-2"></div>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="border-t bg-slate-50 px-5 py-3.5 flex flex-col sm:flex-row gap-2">
+        <button type="button" onclick="closeExportDataModal()" class="sm:w-1/3 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-2.5 rounded-xl text-xs">
+          Batal
+        </button>
+        <button type="button" onclick="executeExportDataExcel()" class="sm:w-2/3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-2.5 rounded-xl text-xs shadow-md flex items-center justify-center gap-1.5">
+          <span>&#128229;</span>
+          <span>Download File Excel (.xlsx)</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL GABUNGAN EKSPEDISI (MULTI-GRUP & TERSIMPAN) -->
+  <div id="gabunganEkspedisiModal" class="hidden fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-3">
+    <div class="bg-white rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-200">
+      <div class="bg-indigo-700 text-white px-5 py-3.5 flex justify-between items-center">
+        <div>
+          <h3 class="font-black text-sm sm:text-base">&#9881; Atur Gabungan Ekspedisi</h3>
+          <p class="text-[11px] text-indigo-100">Buat banyak grup custom dari ekspedisi mentah. Dipakai oleh Laporan, WA Pick Up &amp; PDF Gabungan.</p>
+        </div>
+        <button type="button" onclick="closeGabunganEkspedisiModal()" class="text-white/80 hover:text-white text-2xl font-bold leading-none">&times;</button>
+      </div>
+      
+      <div class="p-4 space-y-3 overflow-y-auto flex-1">
+        <!-- Form Tambah / Edit Grup -->
+        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2.5">
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input type="text" id="gabGroupNameInput" placeholder="Nama Grup (mis: INSTAN & SAMEDAY, ANTERAJA, dll.)" class="flex-1 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold uppercase bg-white" />
+            <button type="button" onclick="saveGabunganGroup()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-4 py-2 rounded-xl text-xs shrink-0">
+              + Simpan Grup
+            </button>
+          </div>
+          <div>
+            <p class="text-[10px] font-bold text-slate-500 mb-1">Centang ekspedisi mentah yang masuk ke grup ini:</p>
+            <div id="gabRawExpChecklist" class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-40 overflow-y-auto bg-white border rounded-xl p-2"></div>
+          </div>
+        </div>
+        
+        <!-- Daftar Grup Tersimpan -->
+        <div>
+          <div class="flex justify-between items-center mb-1.5">
+            <h4 class="text-xs font-extrabold text-slate-800">Daftar Grup Tersimpan (<span id="gabSavedCount">0</span>)</h4>
+            <button type="button" onclick="resetGabunganGroupsDefault()" class="text-[10px] text-rose-600 font-bold hover:underline">Reset ke Default</button>
+          </div>
+          <div id="gabSavedGroupsList" class="space-y-2"></div>
+        </div>
+      </div>
+      
+      <div class="border-t bg-slate-50 px-5 py-3 flex justify-end">
+        <button type="button" onclick="closeGabunganEkspedisiModal()" class="bg-slate-800 hover:bg-slate-900 text-white font-bold px-5 py-2 rounded-xl text-xs">
+          Selesai &amp; Terapkan
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAMPILKAN NAMA & USERNAME AKUN YANG SEDANG LOGIN DI HEADER -->
+  <script>
+    (function populateAdminHeaderUser() {
+      try {
+        let userObj = null;
+        if (typeof getAuthSession === "function") {
+          userObj = getAuthSession();
+        }
+        if (!userObj) {
+          const possibleKeys = ["wms_user_session", "wms_auth_user", "wms_session", "userSession", "currentUser"];
+          for (const key of possibleKeys) {
+            const raw = localStorage.getItem(key) || sessionStorage.getItem(key);
+            if (raw) {
+              try {
+                const parsed = JSON.parse(raw);
+                if (parsed && (parsed.username || parsed.nama || parsed.nama_pic)) {
+                  userObj = parsed;
+                  break;
+                }
+              } catch (_) {}
+            }
+          }
+        }
+        const namaEl = document.getElementById("adminHeaderNama");
+        const userEl = document.getElementById("adminHeaderUsername");
+        if (userObj && namaEl && userEl) {
+          const nama = String(userObj.nama || userObj.nama_pic || userObj.username || "Admin").trim();
+          const uname = String(userObj.username || "").trim();
+          namaEl.textContent = nama;
+          if (uname && uname.toLowerCase() !== nama.toLowerCase()) {
+            userEl.textContent = `(${uname})`;
+          } else if (uname) {
+            userEl.textContent = uname;
+          }
+        }
+      } catch (e) {
+        console.warn("Gagal membaca sesi user di header admin:", e);
+      }
+    })();
+  </script>
+
+  <!-- MODUL JAVASCRIPT TERPISAH (VERSI v9 SINKRON DENGAN SCANNER) -->
+  <script src="ana-parser.js?v=9"></script>
+  <script src="kilat-parser.js?v=9"></script>
+  <script src="instan-parser.js?v=9"></script>
+  <script src="libur-parser.js?v=9"></script>
+  <script src="dashboard-rekap.js?v=9"></script>
+  <script src="kamus-manager.js?v=9"></script>
+
+  <!-- HELPER GLOBAL AUTO-SCROLL & PERSISTENT FLOATING ERROR ALERT -->
+  <script>
+    const ADMIN_PERSIST_ALERT_KEY = "wms_admin_persistent_alerts_v9";
+
+    function loadAdminPersistentAlerts() {
+      try {
+        const raw = localStorage.getItem(ADMIN_PERSIST_ALERT_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function saveAdminPersistentAlerts(list) {
+      try {
+        localStorage.setItem(ADMIN_PERSIST_ALERT_KEY, JSON.stringify(list || []));
+      } catch (_) {}
+    }
+
+    function renderAdminPersistentFloatingAlerts() {
+      const container = document.getElementById("floatingToastContainer");
+      if (!container) return;
+
+      container.querySelectorAll("[data-persistent-alert='true']").forEach(el => el.remove());
+
+      const alerts = loadAdminPersistentAlerts();
+      if (!alerts.length) return;
+
+      alerts.forEach(item => {
+        const card = document.createElement("div");
+        card.setAttribute("data-persistent-alert", "true");
+        card.setAttribute("data-alert-resi", item.resi || "");
+        card.className = "pointer-events-auto toast-enter bg-rose-600/95 backdrop-blur-md text-white rounded-2xl p-3 shadow-xl border-2 border-rose-300 cursor-pointer hover:bg-rose-700 transition";
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0 flex-1" onclick="jumpToResiRow('${String(item.resi || "").replace(/'/g, "\\'")}')">
+              <div class="flex items-center gap-1.5">
+                <span class="bg-white text-rose-700 text-[9px] font-black px-1.5 py-0.2 rounded uppercase">${item.badge || "PERINGATAN"}</span>
+                <span class="font-mono font-extrabold text-xs truncate">${item.resi || "-"}</span>
+              </div>
+              <p class="text-[11px] text-rose-50 mt-1 leading-snug">${item.message || "Periksa data scan / inputan resi ini."}</p>
+              <span class="inline-block text-[9px] text-amber-200 font-bold mt-1 underline">Klik untuk lompat ke baris &rarr;</span>
+            </div>
+            <button type="button" onclick="dismissAdminPersistentAlert('${String(item.resi || "").replace(/'/g, "\\'")}')" class="text-white/80 hover:text-white font-bold text-base leading-none px-1">&times;</button>
+          </div>
+        `;
+        container.prepend(card);
+      });
+    }
+
+    function upsertAdminPersistentAlert(resi, message, badge = "PERINGATAN") {
+      const cleanResi = String(resi || "").trim().toUpperCase();
+      if (!cleanResi) return;
+      const alerts = loadAdminPersistentAlerts();
+      const idx = alerts.findIndex(a => String(a.resi || "").toUpperCase() === cleanResi);
+      const entry = { resi: cleanResi, message: String(message || ""), badge: String(badge || "PERINGATAN"), updatedAt: Date.now() };
+      if (idx >= 0) alerts[idx] = entry;
+      else alerts.unshift(entry);
+      saveAdminPersistentAlerts(alerts.slice(0, 15));
+      renderAdminPersistentFloatingAlerts();
+    }
+
+    function dismissAdminPersistentAlert(resi) {
+      const cleanResi = String(resi || "").trim().toUpperCase();
+      const filtered = loadAdminPersistentAlerts().filter(a => String(a.resi || "").toUpperCase() !== cleanResi);
+      saveAdminPersistentAlerts(filtered);
+      renderAdminPersistentFloatingAlerts();
+    }
+
+    function reconcileAdminPersistentAlertsWithDashboard() {
+      if (typeof dashDataCache === "undefined" || !dashDataCache) return;
+      const alerts = loadAdminPersistentAlerts();
+      if (!alerts.length) return;
+
+      const orders = Array.isArray(dashDataCache.orders_list) ? dashDataCache.orders_list : [];
+      const scans = Array.isArray(dashDataCache.scans_list) ? dashDataCache.scans_list : [];
+
+      const orderMap = new Map();
+      orders.forEach(o => {
+        const r = String(o.no_resi || o.resi || "").trim().toUpperCase();
+        if (r) orderMap.set(r, o);
+      });
+
+      const scanByResi = new Map();
+      scans.forEach(s => {
+        const r = String(s.no_resi || s.resi || "").trim().toUpperCase();
+        if (r) {
+          if (!scanByResi.has(r)) scanByResi.set(r, []);
+          scanByResi.get(r).push(s);
+        }
+      });
+
+      const remaining = alerts.filter(item => {
+        const r = String(item.resi || "").toUpperCase();
+        const rScans = scanByResi.get(r) || [];
+        const rOrder = orderMap.get(r);
+        if (!rScans.length && !rOrder) return false;
+        const hasErrorScan = rScans.some(s => {
+          const st = String(s.status || s.status_scan || "").toUpperCase();
+          return st.includes("SALAH") || st.includes("DUPLIKAT") || st.includes("BLM_INPUT") || st.includes("BELUM_INPUT");
+        });
+        return hasErrorScan || (!rOrder && rScans.length > 0);
+      });
+
+      if (remaining.length !== alerts.length) {
+        saveAdminPersistentAlerts(remaining);
+      }
+      renderAdminPersistentFloatingAlerts();
+    }
+
+    function jumpToResiRow(resi) {
+      const target = String(resi || "").trim().toUpperCase();
+      if (!target) return;
+
+      if (typeof switchMainTab === "function") {
+        switchMainTab("dashboard");
+      }
+
+      setTimeout(() => {
+        const candidates = Array.from(document.querySelectorAll("tr[data-resi], [data-row-resi]"));
+        let matchedRow = candidates.find(el => {
+          const val = String(el.getAttribute("data-resi") || el.getAttribute("data-row-resi") || "").trim().toUpperCase();
+          return val === target;
+        });
+
+        if (!matchedRow) {
+          const allRows = Array.from(document.querySelectorAll("#secDashboard tbody tr"));
+          matchedRow = allRows.find(tr => tr.textContent && tr.textContent.toUpperCase().includes(target));
+        }
+
+        if (matchedRow) {
+          matchedRow.scrollIntoView({ behavior: "smooth", block: "center" });
+          matchedRow.classList.remove("highlight-target-row");
+          void matchedRow.offsetWidth;
+          matchedRow.classList.add("highlight-target-row");
+        } else {
+          const searchInput = document.getElementById("filterDashSearch");
+          if (searchInput) {
+            searchInput.value = target;
+            if (typeof renderFourRekapTables === "function") renderFourRekapTables();
+            searchInput.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+        }
+      }, 120);
+    }
+
+    window.addEventListener("DOMContentLoaded", renderAdminPersistentFloatingAlerts);
+  </script>
+
+  <!-- CONTROLLER MODAL LAPORAN PICK UP WHATSAPP -->
+  <script>
+    function openWaPickupReportModal() {
+      const modal = document.getElementById("waPickupReportModal");
+      const ptSelect = document.getElementById("waPickupPtFilter");
+      const laporanPtSelect = document.getElementById("filterLaporanPtCv");
+      if (!modal || !ptSelect) return;
+
+      const orders = (typeof dashDataCache !== "undefined" && dashDataCache && Array.isArray(dashDataCache.orders_list))
+        ? dashDataCache.orders_list : [];
+      const scans = (typeof dashDataCache !== "undefined" && dashDataCache && Array.isArray(dashDataCache.scans_list))
+        ? dashDataCache.scans_list : [];
+
+      const ptSet = new Set();
+      orders.forEach(o => {
+        const pt = String(o.pt_cv || "").trim().toUpperCase();
+        if (pt && pt !== "-") ptSet.add(pt);
+      });
+      scans.forEach(s => {
+        const pt = String(s.pt_cv || "").trim().toUpperCase();
+        if (pt && pt !== "-") ptSet.add(pt);
+      });
+
+      const activeTabPt = (laporanPtSelect && laporanPtSelect.value) ? String(laporanPtSelect.value).trim().toUpperCase() : "";
+      const currentVal = activeTabPt || ptSelect.value || "ALL";
+
+      ptSelect.innerHTML = `<option value="ALL">Semua PT / CV (Gabungan)</option>`;
+      Array.from(ptSet).sort().forEach(pt => {
+        const opt = document.createElement("option");
+        opt.value = pt;
+        opt.textContent = pt;
+        ptSelect.appendChild(opt);
+      });
+      if (currentVal !== "ALL" && ptSet.has(currentVal)) {
+        ptSelect.value = currentVal;
+      } else {
+        ptSelect.value = "ALL";
+      }
+
+      refreshWaPickupPreview();
+      modal.classList.remove("hidden");
+    }
+
+    function closeWaPickupReportModal() {
+      const modal = document.getElementById("waPickupReportModal");
+      if (modal) modal.classList.add("hidden");
+    }
+
+    function refreshWaPickupPreview() {
+      const textarea = document.getElementById("waPickupPreviewTextarea");
+      const ptSelect = document.getElementById("waPickupPtFilter");
+      const modeSelect = document.getElementById("waPickupSourceMode");
+      const totalBadge = document.getElementById("waPickupTotalBadge");
+      if (!textarea) return;
+
+      const orders = (typeof dashDataCache !== "undefined" && dashDataCache && Array.isArray(dashDataCache.orders_list))
+        ? dashDataCache.orders_list : [];
+      const scans = (typeof dashDataCache !== "undefined" && dashDataCache && Array.isArray(dashDataCache.scans_list))
+        ? dashDataCache.scans_list : [];
+      const dateInput = document.getElementById("laporanDateInput");
+      const selectedYmd = (dateInput && dateInput.value)
+        ? dateInput.value
+        : ((typeof dashDataCache !== "undefined" && dashDataCache && dashDataCache.today_ymd) || getTodayJakartaYMD());
+
+      if (typeof buildWhatsAppPickupReportText === "function") {
+        const text = buildWhatsAppPickupReportText(orders, scans, {
+          ptFilter: ptSelect ? ptSelect.value : "ALL",
+          mode: modeSelect ? modeSelect.value : "SCAN_KLOP",
+          todayYmd: selectedYmd
+        });
+        textarea.value = text;
+        const mTotal = text.match(/TOTAL AWB\s+(\d+)/);
+        if (totalBadge) totalBadge.textContent = `TOTAL AWB: ${mTotal ? mTotal[1] : 0}`;
+      }
+    }
+
+    async function copyWaPickupReportText() {
+      const textarea = document.getElementById("waPickupPreviewTextarea");
+      if (!textarea) return;
+      try {
+        await navigator.clipboard.writeText(textarea.value);
+        if (typeof showFloatingToast === "function") {
+          showFloatingToast("Laporan WA Pick Up berhasil disalin!", "success");
+        } else {
+          alert("Laporan WA Pick Up berhasil disalin!");
+        }
+      } catch (e) {
+        textarea.select();
+        document.execCommand("copy");
+        alert("Laporan WA Pick Up berhasil disalin!");
+      }
+    }
+
+    function shareWaPickupReportDirect() {
+      const textarea = document.getElementById("waPickupPreviewTextarea");
+      if (!textarea) return;
+      const encoded = encodeURIComponent(textarea.value);
+      window.open(`https://wa.me/?text=${encoded}`, "_blank");
+    }
+  </script>
+
+  <!-- CONTROLLER MODAL EXPORT EXCEL (HASIL INPUTAN & HASIL SCAN) -->
+  <script>
+    function getExportRawData() {
+      const orders = (typeof dashDataCache !== "undefined" && dashDataCache && Array.isArray(dashDataCache.orders_list))
+        ? dashDataCache.orders_list
+        : (typeof dashOrdersCache !== "undefined" && Array.isArray(dashOrdersCache) ? dashOrdersCache : []);
+      const scans = (typeof dashDataCache !== "undefined" && dashDataCache && Array.isArray(dashDataCache.scans_list))
+        ? dashDataCache.scans_list
+        : (typeof dashScansCache !== "undefined" && Array.isArray(dashScansCache) ? dashScansCache : []);
+      return { orders, scans };
+    }
+
+    function applyDashboardFiltersForExport(orders, scans) {
+      const q = (document.getElementById("filterDashSearch")?.value || "").trim().toUpperCase();
+      const tgl = (document.getElementById("filterDashTanggal")?.value || "").trim();
+      const exp = (document.getElementById("filterDashEkspedisi")?.value || "").trim().toUpperCase();
+      const kloter = (document.getElementById("filterDashKloter")?.value || "").trim().toUpperCase();
+      const pt = (document.getElementById("filterDashPtCv")?.value || "").trim().toUpperCase();
+
+      const fOrders = orders.filter(o => {
+        const resi = String(o.no_resi || o.resi || "").toUpperCase();
+        const sku = String(o.sku_normalized || o.sku || "").toUpperCase();
+        const oExp = String(o.ekspedisi_group || o.ekspedisi || "").toUpperCase();
+        const oKloter = String(o.kloter || "").toUpperCase();
+        const oPt = String(o.pt_cv || "").toUpperCase();
+        const oTgl = String(o.tgl_input || o.created_at || "").slice(0, 10);
+
+        if (q && !(`${resi} ${sku} ${oExp} ${oTgl}`.includes(q))) return false;
+        if (tgl && oTgl !== tgl) return false;
+        if (exp && !oExp.includes(exp)) return false;
+        if (kloter && oKloter !== kloter) return false;
+        if (pt && oPt !== pt) return false;
+        return true;
+      });
+
+      const fScans = scans.filter(s => {
+        const resi = String(s.no_resi || s.resi || "").toUpperCase();
+        const sku = String(s.sku_scan || s.sku || "").toUpperCase();
+        const sExp = String(s.ekspedisi_scan || s.ekspedisi || "").toUpperCase();
+        const sPt = String(s.pt_cv || "").toUpperCase();
+        const sTgl = String(s.waktu_scan || s.created_at || "").slice(0, 10);
+
+        if (q && !(`${resi} ${sku} ${sExp} ${sTgl}`.includes(q))) return false;
+        if (tgl && sTgl !== tgl) return false;
+        if (exp && !sExp.includes(exp)) return false;
+        if (pt && sPt !== pt) return false;
+        return true;
+      });
+
+      return { orders: fOrders, scans: fScans };
+    }
+
+    function openExportDataModal() {
+      const modal = document.getElementById("exportDataModal");
+      if (!modal) return;
+      modal.classList.remove("hidden");
+      onExportScopeChange();
+    }
+
+    function closeExportDataModal() {
+      const modal = document.getElementById("exportDataModal");
+      if (modal) modal.classList.add("hidden");
+    }
+
+    function getSelectedExportRadio(name, fallback) {
+      return document.querySelector(`input[name="${name}"]:checked`)?.value || fallback;
+    }
+
+    function onExportScopeChange() {
+      const scope = getSelectedExportRadio("exportScope", "ALL");
+      const wrap = document.getElementById("exportManualWrap");
+      if (wrap) wrap.classList.toggle("hidden", scope !== "MANUAL");
+      renderExportPreviewList();
+    }
+
+    function toggleAllExportManualChecks(checked) {
+      document.querySelectorAll(".chk-export-manual").forEach(el => { el.checked = checked; });
+      updateExportManualSummary();
+    }
+
+    function renderExportPreviewList() {
+      const type = getSelectedExportRadio("exportType", "BOTH");
+      const scope = getSelectedExportRadio("exportScope", "ALL");
+      const raw = getExportRawData();
+
+      if (scope === "ALL") {
+        document.getElementById("expCntInput").textContent = (type === "SCAN_ONLY") ? 0 : raw.orders.length;
+        document.getElementById("expCntScan").textContent = (type === "INPUT_ONLY") ? 0 : raw.scans.length;
+        return;
+      }
+
+      if (scope === "FILTERED") {
+        const filtered = applyDashboardFiltersForExport(raw.orders, raw.scans);
+        document.getElementById("expCntInput").textContent = (type === "SCAN_ONLY") ? 0 : filtered.orders.length;
+        document.getElementById("expCntScan").textContent = (type === "INPUT_ONLY") ? 0 : filtered.scans.length;
+        return;
+      }
+
+      // Mode MANUAL
+      const q = (document.getElementById("exportManualSearch")?.value || "").trim().toUpperCase();
+      const resiMap = new Map();
+
+      if (type !== "SCAN_ONLY") {
+        raw.orders.forEach(o => {
+          const r = String(o.no_resi || o.resi || "").trim().toUpperCase();
+          if (!r) return;
+          if (!resiMap.has(r)) {
+            resiMap.set(r, { resi: r, sku: o.sku_normalized || o.sku || "-", exp: o.ekspedisi_group || o.ekspedisi || "-", hasInput: true, hasScan: false });
+          } else {
+            resiMap.get(r).hasInput = true;
+          }
+        });
+      }
+
+      if (type !== "INPUT_ONLY") {
+        raw.scans.forEach(s => {
+          const r = String(s.no_resi || s.resi || "").trim().toUpperCase();
+          if (!r) return;
+          if (!resiMap.has(r)) {
+            resiMap.set(r, { resi: r, sku: s.sku_scan || s.sku || "-", exp: s.ekspedisi_scan || s.ekspedisi || "-", hasInput: false, hasScan: true });
+          } else {
+            resiMap.get(r).hasScan = true;
+          }
+        });
+      }
+
+      const items = Array.from(resiMap.values()).filter(it => {
+        if (!q) return true;
+        return `${it.resi} ${it.sku} ${it.exp}`.toUpperCase().includes(q);
+      });
+
+      const listEl = document.getElementById("exportManualList");
+      if (!listEl) return;
+      if (!items.length) {
+        listEl.innerHTML = `<div class="text-center text-xs text-slate-400 py-4 italic">Tidak ada resi ditemukan.</div>`;
+      } else {
+        listEl.innerHTML = items.map(it => {
+          const badge = it.hasInput && it.hasScan
+            ? `<span class="bg-emerald-100 text-emerald-800 text-[9px] font-bold px-1.5 py-0.5 rounded">Input + Scan</span>`
+            : (it.hasInput
+              ? `<span class="bg-sky-100 text-sky-800 text-[9px] font-bold px-1.5 py-0.5 rounded">Input</span>`
+              : `<span class="bg-amber-100 text-amber-800 text-[9px] font-bold px-1.5 py-0.5 rounded">Scan</span>`);
+          return `
+            <label class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-[11px] border border-transparent hover:border-slate-200">
+              <div class="flex items-center gap-2 min-w-0">
+                <input type="checkbox" class="chk-export-manual accent-indigo-600" value="${it.resi.replace(/"/g, '&quot;')}" checked onchange="updateExportManualSummary()" />
+                <span class="font-mono font-bold text-slate-800 truncate">${it.resi}</span>
+                <span class="text-slate-500 truncate hidden sm:inline">• ${it.sku} (${it.exp})</span>
+              </div>
+              ${badge}
+            </label>`;
+        }).join("");
+      }
+      updateExportManualSummary();
+    }
+
+    function updateExportManualSummary() {
+      const type = getSelectedExportRadio("exportType", "BOTH");
+      const checkedResi = new Set(
+        Array.from(document.querySelectorAll(".chk-export-manual:checked")).map(el => el.value.toUpperCase())
+      );
+      const raw = getExportRawData();
+      const cntIn = (type === "SCAN_ONLY") ? 0 : raw.orders.filter(o => checkedResi.has(String(o.no_resi || o.resi || "").trim().toUpperCase())).length;
+      const cntSc = (type === "INPUT_ONLY") ? 0 : raw.scans.filter(s => checkedResi.has(String(s.no_resi || s.resi || "").trim().toUpperCase())).length;
+      document.getElementById("expCntInput").textContent = cntIn;
+      document.getElementById("expCntScan").textContent = cntSc;
+    }
+
+    function executeExportDataExcel() {
+      const type = getSelectedExportRadio("exportType", "BOTH");
+      const scope = getSelectedExportRadio("exportScope", "ALL");
+      const raw = getExportRawData();
+
+      let targetOrders = raw.orders;
+      let targetScans = raw.scans;
+
+      if (scope === "FILTERED") {
+        const filtered = applyDashboardFiltersForExport(raw.orders, raw.scans);
+        targetOrders = filtered.orders;
+        targetScans = filtered.scans;
+      } else if (scope === "MANUAL") {
+        const checkedResi = new Set(
+          Array.from(document.querySelectorAll(".chk-export-manual:checked")).map(el => el.value.toUpperCase())
+        );
+        targetOrders = raw.orders.filter(o => checkedResi.has(String(o.no_resi || o.resi || "").trim().toUpperCase()));
+        targetScans = raw.scans.filter(s => checkedResi.has(String(s.no_resi || s.resi || "").trim().toUpperCase()));
+      }
+
+      if (type === "INPUT_ONLY") targetScans = [];
+      if (type === "SCAN_ONLY") targetOrders = [];
+
+      if (!targetOrders.length && !targetScans.length) {
+        alert("Tidak ada data untuk diexport. Pastikan minimal 1 baris terpilih.");
+        return;
+      }
+
+      const wb = XLSX.utils.book_new();
+
+      if (targetOrders.length > 0) {
+        const orderRows = targetOrders.map((o, i) => ({
+          "No": i + 1,
+          "No. Resi": o.no_resi || o.resi || "",
+          "No. Pesanan": o.no_order || "",
+          "Ekspedisi": o.ekspedisi_group || o.ekspedisi || "",
+          "SKU Normalisasi": o.sku_normalized || o.sku || "",
+          "Total Pcs": o.total_pcs || 0,
+          "Kloter": o.kloter || "",
+          "PT / CV": o.pt_cv || "",
+          "Sumber": o.sumber || "",
+          "Tgl Input": o.tgl_input || o.created_at || ""
+        }));
+        const wsOrders = XLSX.utils.json_to_sheet(orderRows);
+        XLSX.utils.book_append_sheet(wb, wsOrders, "Hasil Inputan");
+      }
+
+      if (targetScans.length > 0) {
+        const scanRows = targetScans.map((s, i) => ({
+          "No": i + 1,
+          "No. Resi": s.no_resi || s.resi || "",
+          "SKU Scan": s.sku_scan || s.sku || "",
+          "Ekspedisi Scan": s.ekspedisi_scan || s.ekspedisi || "",
+          "Status": s.status || s.status_scan || "",
+          "PT / CV": s.pt_cv || "",
+          "PIC Scan": s.pic || s.nama_pic || s.username || "",
+          "Waktu Scan": s.waktu_scan || s.created_at || ""
+        }));
+        const wsScans = XLSX.utils.json_to_sheet(scanRows);
+        XLSX.utils.book_append_sheet(wb, wsScans, "Hasil Scan");
+      }
+
+      const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Jakarta" });
+      const labelType = type === "BOTH" ? "Input_dan_Scan" : (type === "INPUT_ONLY" ? "Hasil_Inputan" : "Hasil_Scan");
+      const filename = `Export_WMS_${labelType}_${today}.xlsx`;
+      XLSX.writeFile(wb, filename);
+
+      if (typeof showFloatingToast === "function") {
+        showFloatingToast({
+          type: "upload_success",
+          title: "Export Excel Berhasil",
+          message: `File ${filename} berhasil diunduh.`,
+          duration: 4
+        });
+      }
+      closeExportDataModal();
+    }
+  </script>
+
+  <!-- AKTIVASI REALTIME SYNC & CEK SESI ADMIN -->
+  <script>
+    (function initAdminRealtimeAndAuth() {
+      let userObj = null;
+      if (typeof getAuthSession === "function") {
+        userObj = getAuthSession();
+      }
+      if (!userObj) {
+        const possibleKeys = ["wms_user_session", "wms_auth_user", "wms_session", "userSession", "currentUser"];
+        for (const key of possibleKeys) {
+          const raw = localStorage.getItem(key) || sessionStorage.getItem(key);
+          if (raw) {
+            try {
+              const parsed = JSON.parse(raw);
+              if (parsed && (parsed.username || parsed.nama || parsed.nama_pic)) {
+                userObj = parsed;
+                break;
+              }
+            } catch (_) {}
+          }
+        }
+      }
+
+      if (!userObj) {
+        window.location.href = "index.html";
+        return;
+      }
+
+      const namaEl = document.getElementById("adminHeaderNama");
+      const userEl = document.getElementById("adminHeaderUsername");
+      if (namaEl && userEl) {
+        const nama = String(userObj.nama || userObj.nama_pic || userObj.username || "Admin").trim();
+        const uname = String(userObj.username || "").trim();
+        namaEl.textContent = nama;
+        if (uname && uname.toLowerCase() !== nama.toLowerCase()) {
+          userEl.textContent = `(${uname})`;
+        } else if (uname) {
+          userEl.textContent = uname;
+        }
+      }
+
+      let adminRealtimeBusy = false;
+      const syncInd = document.getElementById("dashSyncIndicator");
+
+      async function silentRefreshAdmin() {
+        if (adminRealtimeBusy) return;
+        adminRealtimeBusy = true;
+        if (syncInd) syncInd.textContent = "Syncing...";
+
+        try {
+          if (typeof loadDashboard === "function") {
+            await loadDashboard(true);
+          }
+          if (typeof reconcileAdminPersistentAlertsWithDashboard === "function") {
+            reconcileAdminPersistentAlertsWithDashboard();
+          }
+          if (typeof renderLaporanSection === "function" && !document.getElementById("secLaporan")?.classList.contains("hidden")) {
+            renderLaporanSection();
+          }
+        } catch (err) {
+          console.warn("[Admin Realtime Sync]", err);
+        } finally {
+          adminRealtimeBusy = false;
+          if (syncInd) syncInd.textContent = "Live";
+        }
+      }
+
+      window.addEventListener("load", () => {
+        if (typeof subscribeWmsRealtime === "function") {
+          subscribeWmsRealtime(
+            () => silentRefreshAdmin(),
+            (status) => {
+              if (!syncInd) return;
+              if (status === "SUBSCRIBED") {
+                syncInd.textContent = "Live";
+                syncInd.className = "text-[9px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.2 rounded-full font-semibold";
+              } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+                syncInd.textContent = "Polling";
+                syncInd.className = "text-[9px] bg-amber-50 text-amber-700 border border-amber-200 px-1.5 py-0.2 rounded-full font-semibold";
+              }
+            }
+          );
+        }
+
+        setInterval(() => {
+          if (!document.hidden) silentRefreshAdmin();
+        }, 12000);
+      });
+
+      window.addEventListener("storage", (e) => {
+        if (e.key === "wms_realtime_sync_pulse_v9" || e.key === "wms_realtime_sync_signal_v9") {
+          silentRefreshAdmin();
+        }
+      });
+
+      window.addEventListener("focus", () => {
+        silentRefreshAdmin();
+      });
+    })();
+  </script>
+
+  <script>
+    // Jalankan penjaga tutup buku & pengecekan pukul 00:00 WIB saat admin.html dibuka
+    window.addEventListener('DOMContentLoaded', () => {
+      setTimeout(() => {
+        if (typeof initTutupBukuGuardian === 'function') initTutupBukuGuardian();
+      }, 800);
+    });
+  </script>
+
+  <script src="ekspedisi-gabungan.js?v=1"></script>
+  <script src="import-scan.js?v=1"></script>
+</body>
+</html>
