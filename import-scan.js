@@ -215,11 +215,12 @@ function reprocessImportScanPreview() {
 
 async function executeImportScanToSupabase() {
   if (!importScanFinalRows.length) return;
-  const tableName = (document.getElementById("importScanTableName")?.value || "log_scan").trim();
+  const tableName = (document.getElementById("importScanTableName")?.value || "Scan_Logs").trim();
   const statusEl = document.getElementById("importScanStatusMsg");
   const btn = document.getElementById("btnExecuteImportScan");
 
-  const sb = (typeof supabaseClient !== "undefined" && supabaseClient)
+  const sb = (typeof window !== "undefined" && window.sb)
+    || (typeof supabaseClient !== "undefined" && supabaseClient)
     || (typeof _supabase !== "undefined" && _supabase)
     || (typeof sbClient !== "undefined" && sbClient)
     || (typeof supabase !== "undefined" && typeof supabase.from === "function" ? supabase : null);
@@ -230,24 +231,35 @@ async function executeImportScanToSupabase() {
   }
 
   if (btn) btn.disabled = true;
-  if (statusEl) statusEl.textContent = `Mengirim ${importScanFinalRows.length} baris ke tabel "${tableName}"...`;
+  if (statusEl) statusEl.textContent = `Menyiapkan ${importScanFinalRows.length} baris untuk "${tableName}"...`;
 
   try {
+    // Pastikan setiap baris punya Scan_ID unik (anti duplicate key Scan_Logs_pkey)
+    const nowMs = Date.now();
+    const preparedRows = importScanFinalRows.map((row, idx) => ({
+      ...row,
+      Scan_ID: row.Scan_ID || `SCN-${nowMs}-${idx}-${Math.floor(1000 + Math.random() * 9000)}`
+    }));
+
     const chunkSize = 100;
-    for (let i = 0; i < importScanFinalRows.length; i += chunkSize) {
-      const chunk = importScanFinalRows.slice(i, i + chunkSize);
-      const { error } = await sb.from(tableName).insert(chunk);
+    for (let i = 0; i < preparedRows.length; i += chunkSize) {
+      const chunk = preparedRows.slice(i, i + chunkSize);
+      const { error } = await sb
+        .from(tableName)
+        .upsert(chunk, { onConflict: "Scan_ID" });
       if (error) throw error;
-      if (statusEl) statusEl.textContent = `Tersimpan ${Math.min(i + chunkSize, importScanFinalRows.length)} / ${importScanFinalRows.length}...`;
+      if (statusEl) {
+        statusEl.textContent = `Tersimpan ${Math.min(i + chunkSize, preparedRows.length)} / ${preparedRows.length}...`;
+      }
     }
 
-    if (statusEl) statusEl.textContent = `Berhasil mengimpor ${importScanFinalRows.length} data scan!`;
+    if (statusEl) statusEl.textContent = `Berhasil mengimpor ${preparedRows.length} data scan!`;
     if (typeof loadDashboard === "function") await loadDashboard(true);
     if (typeof showFloatingToast === "function") {
       showFloatingToast({
         type: "upload_success",
         title: "Import Scan Berhasil",
-        message: `${importScanFinalRows.length} baris scan masuk ke ${tableName}.`,
+        message: `${preparedRows.length} baris scan masuk ke ${tableName}.`,
         duration: 4
       });
     }
