@@ -1,5 +1,5 @@
 // =====================================================================
-// MODUL IMPORT DATA SCAN (EXCEL / CSV -> SUPABASE)
+// MODUL IMPORT DATA SCAN (EXCEL / CSV -> SUPABASE + AUTO MATCH)
 // Kolom Supabase: Scan_ID, Timestamp, PIC, Ekspedisi_Scan, Resi,
 //                 SKU_Scan, Status_Validasi, Keterangan_Error,
 //                 Last_Edited, Titipan_Date, PT_CV
@@ -7,6 +7,19 @@
 
 let importScanRawRows = [];
 let importScanFinalRows = [];
+
+function normalizeImportSkuCanon(skuStr) {
+  if (typeof normalizeSkuCanonical === "function") {
+    return normalizeSkuCanonical(skuStr);
+  }
+  const clean = String(skuStr || "").trim().toUpperCase().replace(/\s+/g, "");
+  if (!clean) return "";
+  const tokens = clean.match(/[A-Z]+\d+/g);
+  if (tokens && tokens.join("") === clean) {
+    return tokens.slice().sort().join("");
+  }
+  return clean;
+}
 
 function openImportScanModal() {
   const modal = document.getElementById("importScanModal");
@@ -102,7 +115,7 @@ function handleImportScanFile(event) {
 
 function reprocessImportScanPreview() {
   if (!importScanRawRows.length) return;
-  const recalc = document.getElementById("chkImportRecalcStatus")?.checked;
+  const recalc = document.getElementById("chkImportRecalcStatus")?.checked !== false;
   const skipDup = document.getElementById("chkImportSkipDuplicate")?.checked;
   const defaultPic = document.getElementById("adminHeaderNama")?.textContent?.trim() || "Admin";
   const nowIso = new Date().toISOString();
@@ -121,9 +134,8 @@ function reprocessImportScanPreview() {
   const existingScanKeys = new Set();
   scans.forEach(s => {
     const r = String(s.Resi || s.no_resi || s.resi || "").trim().toUpperCase();
-    const sku = String(s.SKU_Scan || s.sku_scan || s.sku || "").trim().toUpperCase();
-    const ts = String(s.Timestamp || s.waktu_scan || s.created_at || "").slice(0, 16);
-    if (r) existingScanKeys.add(`${r}|${sku}|${ts}`);
+    const sku = String(s.SKU_Scan || s.sku_scan || s.scanned_sku || s.sku || "").trim().toUpperCase();
+    if (r && sku) existingScanKeys.add(`${r}|${sku}`);
   });
 
   let skipCount = 0;
@@ -132,38 +144,44 @@ function reprocessImportScanPreview() {
 
   importScanRawRows.forEach((row, idx) => {
     const resi = pickImportCol(row, ["Resi", "No. Resi", "No Resi", "no_resi"]).toUpperCase();
-    const sku = pickImportCol(row, ["SKU_Scan", "SKU Scan", "sku_scan", "SKU"]).toUpperCase();
+    const sku = pickImportCol(row, ["SKU_Scan", "SKU Scan", "sku_scan", "SKU Normalisasi", "SKU"]).toUpperCase();
     const exp = pickImportCol(row, ["Ekspedisi_Scan", "Ekspedisi Scan", "ekspedisi_scan", "Ekspedisi"]).toUpperCase();
     const pic = pickImportCol(row, ["PIC", "PIC Scan", "pic", "nama_pic", "username"], defaultPic);
     const ts = pickImportCol(row, ["Timestamp", "Waktu Scan", "waktu_scan", "created_at"], nowIso);
     const ptCv = pickImportCol(row, ["PT_CV", "PT / CV", "pt_cv"]).toUpperCase();
     const titipanDate = pickImportCol(row, ["Titipan_Date", "Titipan Date", "titipan_date"]);
-    let status = pickImportCol(row, ["Status_Validasi", "Status", "status_scan"], "KLOP").toUpperCase();
+    let status = pickImportCol(row, ["Status_Validasi", "Status", "status_scan"], "BENAR").toUpperCase();
     let ketError = pickImportCol(row, ["Keterangan_Error", "Keterangan Error", "keterangan_error"]);
     const lastEdited = pickImportCol(row, ["Last_Edited", "Last Edited", "last_edited"]);
+    const scanId = pickImportCol(row, ["Scan_ID", "scan_id"]);
+
+    // Normalisasi status KLOP -> BENAR agar terbaca di dashboard config.js
+    if (status === "KLOP") status = "BENAR";
 
     if (recalc) {
       const ord = orderMap.get(resi);
       if (!ord) {
         status = "BLM_INPUT";
-        ketError = ketError || "Resi belum ada di Master Orders";
+        ketError = "Resi belum diinput oleh Admin";
       } else {
         const ordSku = String(ord.sku_normalized || ord.sku || "").trim().toUpperCase();
         const ordExp = String(ord.ekspedisi_group || ord.ekspedisi || "").trim().toUpperCase();
-        if (ordSku && sku && ordSku !== sku) {
-          status = "SALAH";
-          ketError = `SKU scan (${sku}) != Order (${ordSku})`;
-        } else if (ordExp && exp && !ordExp.includes(exp) && !exp.includes(ordExp)) {
-          status = "BEDA_EKSPEDISI";
-          ketError = `Exp scan (${exp}) != Order (${ordExp})`;
+
+        if (normalizeImportSkuCanon(sku) === normalizeImportSkuCanon(ordSku)) {
+          // Resi benar & SKU benar -> tetap BENAR meski beda ekspedisi
+          status = "BENAR";
+          ketError = (exp && ordExp && !ordExp.includes(exp) && !exp.includes(ordExp))
+            ? `BEDA EKSPEDISI: Scan ${exp} vs Order ${ordExp}`
+            : "";
         } else {
-          status = "KLOP";
-          ketError = "";
+          // Resi benar tapi SKU beda -> SALAH
+          status = "SALAH";
+          ketError = `Salah SKU. Seharusnya: ${ordSku}`;
         }
       }
     }
 
-    const dupKey = `${resi}|${sku}|${String(ts).slice(0, 16)}`;
+    const dupKey = `${resi}|${sku}`;
     const isDup = existingScanKeys.has(dupKey);
     if (skipDup && isDup) {
       skipCount++;
@@ -175,12 +193,11 @@ function reprocessImportScanPreview() {
         Resi: resi,
         SKU_Scan: sku,
         Status_Validasi: status,
-        Keterangan_Error: ketError || null,
+        Keterangan_Error: ketError || "",
         Last_Edited: lastEdited || null,
-        Titipan_Date: titipanDate || null,
-        PT_CV: ptCv || null
+        Titipan_Date: titipanDate || "",
+        PT_CV: ptCv || ""
       };
-      const scanId = pickImportCol(row, ["Scan_ID", "scan_id"]);
       if (scanId) payload.Scan_ID = scanId;
       importScanFinalRows.push(payload);
     }
@@ -189,12 +206,21 @@ function reprocessImportScanPreview() {
       const badge = (skipDup && isDup)
         ? `<span class="bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-bold">SKIP (Duplikat)</span>`
         : `<span class="bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-bold">IMPORT</span>`;
+
+      const statusBadge = status === "BENAR"
+        ? (ketError
+            ? `<span class="text-amber-600 font-bold" title="${ketError}">KLOP (Beda Exp)</span>`
+            : `<span class="text-emerald-600 font-bold">KLOP</span>`)
+        : status === "SALAH"
+          ? `<span class="text-rose-600 font-bold" title="${ketError}">SALAH</span>`
+          : `<span class="text-slate-500 font-bold">BLM_INPUT</span>`;
+
       previewHtml.push(`
         <tr class="${(skipDup && isDup) ? 'opacity-50 bg-amber-50/40' : ''}">
           <td class="p-2 font-mono font-bold">${resi}</td>
           <td class="p-2 font-mono">${sku}</td>
-          <td class="p-2">${exp}</td>
-          <td class="p-2 font-bold">${status}</td>
+          <td class="p-2">${exp || '-'}</td>
+          <td class="p-2">${statusBadge}</td>
           <td class="p-2">${ptCv || '-'}</td>
           <td class="p-2">${pic}<div class="text-[9px] text-slate-400">${String(ts).slice(0, 16)}</div></td>
           <td class="p-2">${badge}</td>
@@ -218,23 +244,59 @@ async function executeImportScanToSupabase() {
   const tableName = (document.getElementById("importScanTableName")?.value || "Scan_Logs").trim();
   const statusEl = document.getElementById("importScanStatusMsg");
   const btn = document.getElementById("btnExecuteImportScan");
-
-  const sb = (typeof window !== "undefined" && window.sb)
-    || (typeof supabaseClient !== "undefined" && supabaseClient)
-    || (typeof _supabase !== "undefined" && _supabase)
-    || (typeof sbClient !== "undefined" && sbClient)
-    || (typeof supabase !== "undefined" && typeof supabase.from === "function" ? supabase : null);
-
-  if (!sb) {
-    alert("Koneksi Supabase tidak ditemukan. Pastikan config.js sudah mendefinisikan client Supabase.");
-    return;
-  }
+  const defaultPic = document.getElementById("adminHeaderNama")?.textContent?.trim() || "Admin";
 
   if (btn) btn.disabled = true;
-  if (statusEl) statusEl.textContent = `Menyiapkan ${importScanFinalRows.length} baris untuk "${tableName}"...`;
+  if (statusEl) statusEl.textContent = `Mengirim & mencocokkan ${importScanFinalRows.length} baris ke "${tableName}"...`;
 
   try {
-    // Pastikan setiap baris punya Scan_ID unik (anti duplicate key Scan_Logs_pkey)
+    // Prioritas 1: Gunakan submit_scan_batch di config.js (auto-match live ke Master_Orders + anti Scan_Logs_pkey)
+    if (typeof callGasApi === "function" && tableName === "Scan_Logs") {
+      const batchPayload = importScanFinalRows.map(r => ({
+        resi: r.Resi,
+        sku_scan: r.SKU_Scan,
+        ekspedisi_scan: r.Ekspedisi_Scan,
+        pic: r.PIC || defaultPic,
+        pt_cv: r.PT_CV || ""
+      }));
+
+      const res = await callGasApi({
+        action: "submit_scan_batch",
+        pic: defaultPic,
+        scans: batchPayload
+      });
+
+      if (!res || res.status !== "ok") {
+        throw new Error((res && res.message) || "Gagal menyimpan & mencocokkan batch scan.");
+      }
+
+      if (statusEl) statusEl.textContent = res.message || `Berhasil mengimpor & mencocokkan ${importScanFinalRows.length} data scan!`;
+      if (typeof loadDashboard === "function") await loadDashboard(true);
+      if (typeof showFloatingToast === "function") {
+        showFloatingToast({
+          type: "upload_success",
+          title: "Import & Pencocokan Berhasil",
+          message: res.message || `${importScanFinalRows.length} baris scan masuk & dicocokkan ke Master_Orders.`,
+          duration: 4
+        });
+      }
+      setTimeout(() => closeImportScanModal(), 800);
+      return;
+    }
+
+    // Fallback: Upsert langsung ke Supabase jika nama tabel kustom / callGasApi tidak tersedia
+    const sb = (typeof window !== "undefined" && window.sb)
+      || (typeof supabaseClient !== "undefined" && supabaseClient)
+      || (typeof _supabase !== "undefined" && _supabase)
+      || (typeof sbClient !== "undefined" && sbClient)
+      || (typeof supabase !== "undefined" && typeof supabase.from === "function" ? supabase : null);
+
+    if (!sb) {
+      alert("Koneksi Supabase tidak ditemukan. Pastikan config.js sudah mendefinisikan client Supabase.");
+      if (btn) btn.disabled = false;
+      return;
+    }
+
     const nowMs = Date.now();
     const preparedRows = importScanFinalRows.map((row, idx) => ({
       ...row,
