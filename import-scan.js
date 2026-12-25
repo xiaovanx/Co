@@ -338,6 +338,7 @@ async function executeImportScanToSupabase() {
 
 // =====================================================================
 // COCOKKAN ULANG SEMUA DATA SCAN DI SUPABASE DENGAN MASTER_ORDERS
+// Langsung membaca tabel Supabase (tanpa bergantung cache dashboard).
 // Aturan: Resi + SKU sama = BENAR (tetap KLOP walau beda ekspedisi),
 //         Resi sama + SKU beda = SALAH, Resi belum ada = BLM_INPUT.
 // =====================================================================
@@ -351,26 +352,30 @@ async function rematchExistingScansWithOrders() {
     return;
   }
 
-  if (statusEl) statusEl.textContent = `Memuat data terbaru untuk mencocokkan ulang "${tableName}"...`;
+  if (statusEl) statusEl.textContent = `Membaca data langsung dari "${tableName}" & "Master_Orders"...`;
 
   try {
-    if (typeof loadDashboard === "function") {
-      await loadDashboard(true);
-    }
+    // 1. Ambil langsung dari Supabase agar Scan_ID & kolom asli pasti ada
+    const [{ data: dbScans, error: scanErr }, { data: dbOrders, error: ordErr }] = await Promise.all([
+      sb.from(tableName).select("Scan_ID, Resi, SKU_Scan, Ekspedisi_Scan, Status_Validasi, Keterangan_Error"),
+      sb.from("Master_Orders").select("*")
+    ]);
 
-    const orders = (typeof dashDataCache !== "undefined" && dashDataCache && Array.isArray(dashDataCache.orders_list))
-      ? dashDataCache.orders_list : [];
-    const scans = (typeof dashDataCache !== "undefined" && dashDataCache && Array.isArray(dashDataCache.scans_list))
-      ? dashDataCache.scans_list : [];
+    if (scanErr) throw scanErr;
+    if (ordErr) throw ordErr;
+
+    const scans = Array.isArray(dbScans) ? dbScans : [];
+    const orders = Array.isArray(dbOrders) ? dbOrders : [];
 
     if (!scans.length) {
-      if (statusEl) statusEl.textContent = "Tidak ada data scan untuk dicocokkan ulang.";
+      if (statusEl) statusEl.textContent = `Tabel "${tableName}" kosong (0 baris).`;
       return;
     }
 
+    // 2. Bangun map resi -> order (mendukung berbagai variasi nama kolom Master_Orders)
     const orderMap = new Map();
     orders.forEach(o => {
-      const r = String(o.no_resi || o.resi || o.Resi || "").trim().toUpperCase();
+      const r = String(o.Resi || o.No_Resi || o.no_resi || o.resi || "").trim().toUpperCase();
       if (r) orderMap.set(r, o);
     });
 
@@ -381,24 +386,28 @@ async function rematchExistingScansWithOrders() {
     let cntBlmInput = 0;
 
     scans.forEach(s => {
-      const scanId = s.Scan_ID || s.scan_id || s.id;
+      const scanId = s.Scan_ID;
       if (!scanId) return;
 
-      const resi = String(s.Resi || s.no_resi || s.resi || "").trim().toUpperCase();
-      const sku = String(s.SKU_Scan || s.sku_scan || s.scanned_sku || s.sku || "").trim().toUpperCase();
-      const exp = String(s.Ekspedisi_Scan || s.ekspedisi_scan || s.ekspedisi || "").trim().toUpperCase();
+      const resi = String(s.Resi || "").trim().toUpperCase();
+      const sku = String(s.SKU_Scan || "").trim().toUpperCase();
+      const exp = String(s.Ekspedisi_Scan || "").trim().toUpperCase();
 
-      const oldStatusRaw = String(s.Status_Validasi || s.status_scan || s.status || "").trim().toUpperCase();
+      const oldStatusRaw = String(s.Status_Validasi || "").trim().toUpperCase();
       const oldStatus = oldStatusRaw === "KLOP" ? "BENAR" : oldStatusRaw;
-      const oldKet = String(s.Keterangan_Error || s.keterangan_error || "").trim();
+      const oldKet = String(s.Keterangan_Error || "").trim();
 
       let newStatus = "BLM_INPUT";
       let newKet = "Resi belum diinput oleh Admin";
 
       const ord = orderMap.get(resi);
       if (ord) {
-        const ordSku = String(ord.sku_normalized || ord.sku || "").trim().toUpperCase();
-        const ordExp = String(ord.ekspedisi_group || ord.ekspedisi || "").trim().toUpperCase();
+        const ordSku = String(
+          ord.SKU_Normalized || ord.sku_normalized || ord.SKU || ord.sku || ""
+        ).trim().toUpperCase();
+        const ordExp = String(
+          ord.Ekspedisi_Group || ord.ekspedisi_group || ord.Ekspedisi || ord.ekspedisi || ""
+        ).trim().toUpperCase();
 
         if (normalizeImportSkuCanon(sku) === normalizeImportSkuCanon(ordSku)) {
           newStatus = "BENAR";
@@ -426,19 +435,12 @@ async function rematchExistingScansWithOrders() {
     });
 
     if (!updates.length) {
-      const msg = `Semua ${scans.length} data scan sudah sesuai (KLOP: ${cntBenar}, SALAH: ${cntSalah}, BLM_INPUT: ${cntBlmInput}). Tidak ada yang perlu diubah.`;
+      const msg = `Dicek ${scans.length} baris di ${tableName} & ${orders.length} order -> sudah sesuai (BENAR: ${cntBenar}, SALAH: ${cntSalah}, BLM_INPUT: ${cntBlmInput}).`;
       if (statusEl) statusEl.textContent = msg;
-      if (typeof showFloatingToast === "function") {
-        showFloatingToast({
-          type: "upload_success",
-          title: "Sudah Sinkron",
-          message: msg,
-          duration: 4
-        });
-      }
       return;
     }
 
+    // 3. Update per batch 20 baris ke Supabase
     const batchSize = 20;
     for (let i = 0; i < updates.length; i += batchSize) {
       const batch = updates.slice(i, i + batchSize);
@@ -461,7 +463,7 @@ async function rematchExistingScansWithOrders() {
       }
     }
 
-    const summaryMsg = `Berhasil mencocokkan ulang ${updates.length} baris (Total -> KLOP: ${cntBenar}, SALAH: ${cntSalah}, BLM_INPUT: ${cntBlmInput}).`;
+    const summaryMsg = `Berhasil update ${updates.length} dari ${scans.length} baris (BENAR: ${cntBenar}, SALAH: ${cntSalah}, BLM_INPUT: ${cntBlmInput}).`;
     if (statusEl) statusEl.textContent = summaryMsg;
     if (typeof loadDashboard === "function") await loadDashboard(true);
     if (typeof showFloatingToast === "function") {
