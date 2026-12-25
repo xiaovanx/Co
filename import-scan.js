@@ -8,6 +8,14 @@
 let importScanRawRows = [];
 let importScanFinalRows = [];
 
+function getImportSupabaseClient() {
+  return (typeof window !== "undefined" && window.sb)
+    || (typeof supabaseClient !== "undefined" && supabaseClient)
+    || (typeof _supabase !== "undefined" && _supabase)
+    || (typeof sbClient !== "undefined" && sbClient)
+    || (typeof supabase !== "undefined" && typeof supabase.from === "function" ? supabase : null);
+}
+
 function normalizeImportSkuCanon(skuStr) {
   if (typeof normalizeSkuCanonical === "function") {
     return normalizeSkuCanonical(skuStr);
@@ -285,12 +293,7 @@ async function executeImportScanToSupabase() {
     }
 
     // Fallback: Upsert langsung ke Supabase jika nama tabel kustom / callGasApi tidak tersedia
-    const sb = (typeof window !== "undefined" && window.sb)
-      || (typeof supabaseClient !== "undefined" && supabaseClient)
-      || (typeof _supabase !== "undefined" && _supabase)
-      || (typeof sbClient !== "undefined" && sbClient)
-      || (typeof supabase !== "undefined" && typeof supabase.from === "function" ? supabase : null);
-
+    const sb = getImportSupabaseClient();
     if (!sb) {
       alert("Koneksi Supabase tidak ditemukan. Pastikan config.js sudah mendefinisikan client Supabase.");
       if (btn) btn.disabled = false;
@@ -330,5 +333,147 @@ async function executeImportScanToSupabase() {
     console.error("[Import Scan Error]", err);
     if (statusEl) statusEl.textContent = "Gagal import ke Supabase: " + (err.message || err);
     if (btn) btn.disabled = false;
+  }
+}
+
+// =====================================================================
+// COCOKKAN ULANG SEMUA DATA SCAN DI SUPABASE DENGAN MASTER_ORDERS
+// Aturan: Resi + SKU sama = BENAR (tetap KLOP walau beda ekspedisi),
+//         Resi sama + SKU beda = SALAH, Resi belum ada = BLM_INPUT.
+// =====================================================================
+async function rematchExistingScansWithOrders() {
+  const tableName = (document.getElementById("importScanTableName")?.value || "Scan_Logs").trim();
+  const statusEl = document.getElementById("importScanStatusMsg");
+  const sb = getImportSupabaseClient();
+
+  if (!sb) {
+    alert("Koneksi Supabase tidak ditemukan. Pastikan config.js sudah mendefinisikan client Supabase.");
+    return;
+  }
+
+  if (statusEl) statusEl.textContent = `Memuat data terbaru untuk mencocokkan ulang "${tableName}"...`;
+
+  try {
+    if (typeof loadDashboard === "function") {
+      await loadDashboard(true);
+    }
+
+    const orders = (typeof dashDataCache !== "undefined" && dashDataCache && Array.isArray(dashDataCache.orders_list))
+      ? dashDataCache.orders_list : [];
+    const scans = (typeof dashDataCache !== "undefined" && dashDataCache && Array.isArray(dashDataCache.scans_list))
+      ? dashDataCache.scans_list : [];
+
+    if (!scans.length) {
+      if (statusEl) statusEl.textContent = "Tidak ada data scan untuk dicocokkan ulang.";
+      return;
+    }
+
+    const orderMap = new Map();
+    orders.forEach(o => {
+      const r = String(o.no_resi || o.resi || o.Resi || "").trim().toUpperCase();
+      if (r) orderMap.set(r, o);
+    });
+
+    const nowIso = new Date().toISOString();
+    const updates = [];
+    let cntBenar = 0;
+    let cntSalah = 0;
+    let cntBlmInput = 0;
+
+    scans.forEach(s => {
+      const scanId = s.Scan_ID || s.scan_id || s.id;
+      if (!scanId) return;
+
+      const resi = String(s.Resi || s.no_resi || s.resi || "").trim().toUpperCase();
+      const sku = String(s.SKU_Scan || s.sku_scan || s.scanned_sku || s.sku || "").trim().toUpperCase();
+      const exp = String(s.Ekspedisi_Scan || s.ekspedisi_scan || s.ekspedisi || "").trim().toUpperCase();
+
+      const oldStatusRaw = String(s.Status_Validasi || s.status_scan || s.status || "").trim().toUpperCase();
+      const oldStatus = oldStatusRaw === "KLOP" ? "BENAR" : oldStatusRaw;
+      const oldKet = String(s.Keterangan_Error || s.keterangan_error || "").trim();
+
+      let newStatus = "BLM_INPUT";
+      let newKet = "Resi belum diinput oleh Admin";
+
+      const ord = orderMap.get(resi);
+      if (ord) {
+        const ordSku = String(ord.sku_normalized || ord.sku || "").trim().toUpperCase();
+        const ordExp = String(ord.ekspedisi_group || ord.ekspedisi || "").trim().toUpperCase();
+
+        if (normalizeImportSkuCanon(sku) === normalizeImportSkuCanon(ordSku)) {
+          newStatus = "BENAR";
+          newKet = (exp && ordExp && !ordExp.includes(exp) && !exp.includes(ordExp))
+            ? `BEDA EKSPEDISI: Scan ${exp} vs Order ${ordExp}`
+            : "";
+          cntBenar++;
+        } else {
+          newStatus = "SALAH";
+          newKet = `Salah SKU. Seharusnya: ${ordSku}`;
+          cntSalah++;
+        }
+      } else {
+        cntBlmInput++;
+      }
+
+      if (newStatus !== oldStatus || newKet !== oldKet) {
+        updates.push({
+          Scan_ID: scanId,
+          Status_Validasi: newStatus,
+          Keterangan_Error: newKet,
+          Last_Edited: nowIso
+        });
+      }
+    });
+
+    if (!updates.length) {
+      const msg = `Semua ${scans.length} data scan sudah sesuai (KLOP: ${cntBenar}, SALAH: ${cntSalah}, BLM_INPUT: ${cntBlmInput}). Tidak ada yang perlu diubah.`;
+      if (statusEl) statusEl.textContent = msg;
+      if (typeof showFloatingToast === "function") {
+        showFloatingToast({
+          type: "upload_success",
+          title: "Sudah Sinkron",
+          message: msg,
+          duration: 4
+        });
+      }
+      return;
+    }
+
+    const batchSize = 20;
+    for (let i = 0; i < updates.length; i += batchSize) {
+      const batch = updates.slice(i, i + batchSize);
+      const results = await Promise.all(
+        batch.map(item =>
+          sb.from(tableName)
+            .update({
+              Status_Validasi: item.Status_Validasi,
+              Keterangan_Error: item.Keterangan_Error,
+              Last_Edited: item.Last_Edited
+            })
+            .eq("Scan_ID", item.Scan_ID)
+        )
+      );
+      const failed = results.find(r => r && r.error);
+      if (failed) throw failed.error;
+
+      if (statusEl) {
+        statusEl.textContent = `Mencocokkan ulang ${Math.min(i + batchSize, updates.length)} / ${updates.length}...`;
+      }
+    }
+
+    const summaryMsg = `Berhasil mencocokkan ulang ${updates.length} baris (Total -> KLOP: ${cntBenar}, SALAH: ${cntSalah}, BLM_INPUT: ${cntBlmInput}).`;
+    if (statusEl) statusEl.textContent = summaryMsg;
+    if (typeof loadDashboard === "function") await loadDashboard(true);
+    if (typeof showFloatingToast === "function") {
+      showFloatingToast({
+        type: "upload_success",
+        title: "Cocokkan Ulang Selesai",
+        message: summaryMsg,
+        duration: 5
+      });
+    }
+  } catch (err) {
+    console.error("[Rematch Scan Error]", err);
+    if (statusEl) statusEl.textContent = "Gagal mencocokkan ulang: " + (err.message || err);
   }
 }
